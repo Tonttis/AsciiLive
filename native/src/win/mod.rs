@@ -31,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, PWSTR, w};
 
 pub fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
-const REPO: &str = "https://github.com/samet04/AsciiLive";
+const REPO: &str = "https://github.com/Tonttis/AsciiLive";
 const SPAN: &str = "*";
 const ORDER: &[&str] = &["Aufwendig (3D)", "Spiele", "Zeichnungen", "Landschaften", "Gemütlich", "Japan", "Stadt & Sci-Fi", "Natur", "Terminal", "Festlich", "Live & Interaktiv", "Maus-Interaktiv", "Animationen", "Community", "Eigene Videos", "Eigene Fotos", "Eigene"];
 const WM_TRAY: u32 = WM_APP + 1; const WM_CALL: u32 = WM_APP + 2;
@@ -363,7 +363,7 @@ impl App {
     }
     fn install(&mut self, slug: String, name: String) { if self.busy { return; } self.busy = true; let dir = self.dirs.community.clone(); self.post_gallery(json!({ "type": "import", "name": name, "percent": 0, "done": false })); std::thread::spawn(move || { let n = name.clone(); let r = importer::community(&slug, &dir, move |p| { let n = n.clone(); post(move |a| a.post_gallery(json!({ "type": "import", "name": n, "percent": p, "done": false }))); }); post(move |a| { a.busy = false; a.post_gallery(json!({ "type": "import", "name": "", "percent": 100, "done": true })); match r { Ok(id) => { for h in a.hosts.values() { if let (true, Some(View::Web(v))) = (h.id == id, &h.view) { v.reload(); } } a.rescan(Some(&id)); a.toast(&t("communityDone")); } Err(e) => { log(&format!("Community: {e}")); a.toast(&t("communityFailed")); } } }); }); }
     fn check_updates(&mut self, manual: bool) {
-        if self.checking { return; } self.checking = true; std::thread::spawn(move || { let r = sys::json_get("https://api.github.com/repos/samet04/AsciiLive/releases/latest"); post(move |a| { a.checking = false; let own = env!("CARGO_PKG_VERSION"); let num = |v: &str| v.trim_start_matches('v').split(['-', '+']).next().unwrap_or("").split('.').map(|n| n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>(); match r { Err(e) => { log(&format!("Update: {e}")); if manual { a.notify(&t("updateFailed")); } } Ok(j) => { let tag = j["tag_name"].as_str().unwrap_or(""); if num(tag) <= num(own) { if manual { a.notify(&t1("upToDate", own)); } return; } if !manual && a.s.get("skippedVersion") == tag { return; } if message(&t("updateText").replace("{0}", tag.trim_start_matches('v')).replace("{1}", own), MB_YESNO | MB_ICONINFORMATION) == IDYES { open(&format!("{REPO}/releases/latest")); } else { a.s.set("skippedVersion", tag); a.s.save(); } } } }); });
+        if self.checking { return; } self.checking = true; std::thread::spawn(move || { let r = sys::json_get("https://api.github.com/repos/Tonttis/AsciiLive/releases/latest"); post(move |a| { a.checking = false; let own = env!("CARGO_PKG_VERSION"); let num = |v: &str| v.trim_start_matches('v').split(['-', '+']).next().unwrap_or("").split('.').map(|n| n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>(); match r { Err(e) => { log(&format!("Update: {e}")); if manual { a.notify(&t("updateFailed")); } } Ok(j) => { let tag = j["tag_name"].as_str().unwrap_or(""); if num(tag) <= num(own) { if manual { a.notify(&t1("upToDate", own)); } return; } if !manual && a.s.get("skippedVersion") == tag { return; } if message(&t("updateText").replace("{0}", tag.trim_start_matches('v')).replace("{1}", own), MB_YESNO | MB_ICONINFORMATION) == IDYES { open(&format!("{REPO}/releases/latest")); } else { a.s.set("skippedVersion", tag); a.s.save(); } } } }); });
     }
 
     // ================================================================== Hilfe bei Problemen
