@@ -65,7 +65,7 @@ mod tests {
         let mut prev = u16::MIN;
         let mut first = None;
         let mut last = None;
-        for l in (0..=255u8).step_by(16) {
+        for l in 0..=255u8 {
             let g = glyph_for_luminance(l);
             assert!(g < GLYPH_RAMP.len() as u16);
             assert!(g >= prev);
