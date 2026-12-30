@@ -87,6 +87,25 @@ public sealed class WallpaperHostForm : Form
     // Achtung: Handle nur lesen, wenn es existiert – sonst würde WinForms ein neues Fenster erzeugen.
     public bool IsEmbeddedAlive => _testWindow || (_target != null && !IsDisposed && IsHandleCreated && DesktopEmbedder.IsAlive(Handle, _target));
 
+    /// <summary>Wie IsEmbeddedAlive, prüft aber auch, ob Explorer etwas darübergelegt oder ausgeblendet hat.</summary>
+    public EmbedState EmbedState => _testWindow ? EmbedState.Ok :
+        _target != null && !IsDisposed && IsHandleCreated ? DesktopEmbedder.Check(Handle, _target) : EmbedState.Lost;
+
+    /// <summary>
+    /// Fenster ohne Neuladen wieder hinter die Symbole legen. Das Wallpaper läuft dabei einfach weiter.
+    /// </summary>
+    public bool Reattach(DesktopTarget target)
+    {
+        if (IsDisposed || !IsHandleCreated) return false;
+        if (_target != null && target.Parent == _target.Parent && DesktopEmbedder.IsAlive(Handle, target))
+        {
+            _target = target;
+            DesktopEmbedder.Reposition(Handle, target, Area);
+        }
+        else if (!Embed(target)) return false;
+        return DesktopEmbedder.Check(Handle, target) == EmbedState.Ok;
+    }
+
     public void Reposition()
     {
         if (_target != null && !IsDisposed && IsHandleCreated) DesktopEmbedder.Reposition(Handle, _target, Area);

@@ -22,6 +22,8 @@ public sealed class TrayApp : ApplicationContext
     private readonly NotifyIcon _tray;
     private readonly ContextMenuStrip _menu = new();
     private readonly DesktopVisibilityWatcher _watcher = new();
+    private readonly DesktopLayerWatcher _layers = new();
+    private readonly EmbedRepair _repair = new();
     private readonly System.Windows.Forms.Timer _health = new() { Interval = 2000 };
     private readonly System.Windows.Forms.Timer _displayDebounce = new() { Interval = 1200 };
     private readonly SynchronizationContext _ui;
@@ -96,8 +98,9 @@ public sealed class TrayApp : ApplicationContext
         _watcher.Start();
 
         if (!Features.StoreApp.IsPackaged) Features.ScreenSaver.Refresh();
-        _health.Tick += (_, _) => CheckHealth();
+        _health.Tick += (_, _) => { _layers.Start(); CheckHealth(); };
         _health.Start();
+        _layers.Changed += CheckVisible;
         _audioTimer.Tick += (_, _) => PumpAudio();
         _mouseTimer.Tick += (_, _) => PumpMouse();
         _systemTimer.Tick += (_, _) => PumpSystem();
@@ -674,10 +677,38 @@ public sealed class TrayApp : ApplicationContext
         if (!wantsAny) return;
         bool healthy = _hosts.Count > 0 && _hosts.Values.All(h => h.IsEmbeddedAlive) &&
                        Slots().All(m => Library.Find(WallpaperIdFor(m.Key)) == null || _hosts.ContainsKey(m.Key));
-        if (healthy) { _restartAttempts = 0; return; }
+        if (healthy) { _restartAttempts = 0; CheckVisible(); return; }
         if (_restartAttempts++ > 30) return; // nach ca. einer Minute aufgeben, um keine Endlosschleife zu bauen
         Features.Support.Info($"Embedding lost (Explorer restarted?), trying again, attempt {_restartAttempts}");
         Sync(rebuild: true);
+    }
+
+    /// <summary>
+    /// Sind die Wallpaper noch zu sehen? Beim Wechsel des virtuellen Desktops legt Explorer gern sein eigenes Bild
+    /// darüber oder blendet die Ebene aus. Dann die vorhandenen Fenster wieder an ihren Platz legen, ohne sie neu zu laden.
+    /// </summary>
+    private void CheckVisible()
+    {
+        if (_exiting || _target == null || _hosts.Count == 0 || Settings.EmbedMode == EmbedMode.Window || _displayDebounce.Enabled) return;
+        var states = _hosts.Values.Select(h => h.EmbedState).ToList();
+        var worst = states.Max();
+        var now = Environment.TickCount64;
+        var step = _repair.Next(worst, DesktopEmbedder.IsUsable(_target), now);
+        if (step == RepairStep.None) return; // alles gut, gerade erst versucht, oder ganz verloren (macht CheckHealth)
+
+        if (step == RepairStep.ShowLayer) DesktopEmbedder.ShowLayer(_target);
+        var target = step == RepairStep.Reorder ? _target : DesktopEmbedder.Find(Settings.EmbedMode);
+        bool ok = false;
+        if (target != null)
+        {
+            _target = target;
+            // Von hinten nach vorn: Jedes Fenster kommt direkt unter die Symbole, die alten (noch laufenden) zuletzt darunter.
+            foreach (var h in _retired) if (h.EmbedState != EmbedState.Lost) h.Reattach(target);
+            foreach (var h in _hosts.Values) h.Reattach(target);
+            ok = _hosts.Values.All(h => h.EmbedState == EmbedState.Ok);
+        }
+        if (_repair.Done(ok, now)) Features.Support.Info($"Wallpaper {(worst == EmbedState.Hidden ? "hidden" : "covered")} by Explorer, could not be brought back yet");
+        else if (ok) Features.Support.Info($"Wallpaper was {(worst == EmbedState.Hidden ? "hidden" : "covered")} by Explorer (virtual desktop switched?), brought back ({step}, {target!.Description})");
     }
 
     private void OnDisplayChanged(object? sender, EventArgs e)
@@ -1293,12 +1324,12 @@ public sealed class TrayApp : ApplicationContext
     {
         var live = new List<string>
         {
-            "Embedding: " + (_target?.Description ?? "none") + ", setting: " + AppSettings.EmbedModeToString(Settings.EmbedMode),
+            "Embedding: " + (_target?.Description ?? "none") + ", setting: " + AppSettings.EmbedModeToString(Settings.EmbedMode) + ", brought back " + _repair.Repaired + " time(s)",
             "Paused by hand: " + Settings.Paused + ", hidden monitors: " + (_hiddenMonitors.Count == 0 ? "none" : string.Join(", ", _hiddenMonitors)),
             "Hotkeys taken by other programs: " + (string.Join(", ", _hotkeys.Status.Where(x => !x.Value).Select(x => x.Key)) is { Length: > 0 } taken ? taken : "none"),
         };
         foreach (var (key, h) in _hosts)
-            live.Add($"{key}: {h.WallpaperId}, {(h.IsDisposed ? "closed" : !h.Ready ? "starting" : h.IsPaused ? "paused" : "running")}, {(h.IsEmbeddedAlive ? "embedded" : "NOT embedded")}, {h.Area.Width}x{h.Area.Height} at {h.Area.X},{h.Area.Y}");
+            live.Add($"{key}: {h.WallpaperId}, {(h.IsDisposed ? "closed" : !h.Ready ? "starting" : h.IsPaused ? "paused" : "running")}, {h.EmbedState switch { EmbedState.Ok => "embedded", EmbedState.Covered => "embedded, but COVERED by Explorer", EmbedState.Hidden => "embedded, but HIDDEN by Explorer", _ => "NOT embedded" }}, {h.Area.Width}x{h.Area.Height} at {h.Area.X},{h.Area.Y}");
         try
         {
             var s = _samplePerf.Read();
@@ -1631,6 +1662,7 @@ public sealed class TrayApp : ApplicationContext
     {
         _exiting = true;
         _health.Stop();
+        _layers.Dispose();
         _watcher.Stop();
         Settings.Save();
         _gallery?.Close();
@@ -1668,6 +1700,7 @@ public sealed class TrayApp : ApplicationContext
             try { _exitEvent.Set(); } catch { /* Listener-Thread beenden */ }
             _exitEvent.Dispose();
             _health.Dispose();
+            _layers.Dispose();
             _displayDebounce.Dispose();
             _watcher.Dispose();
             _audioTimer.Dispose();

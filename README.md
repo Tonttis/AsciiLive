@@ -400,7 +400,7 @@ Windows has no official API for animated wallpapers. AsciiLive uses the same app
 | Icons (`SHELLDLL_DefView`) live in | their own top-level `WorkerW` | `Progman` |
 | AsciiLive attaches to | the next `WorkerW` behind it | `Progman`, directly **below** `SHELLDLL_DefView` |
 
-This is detected automatically. If the desktop doesn't look right on a particular build, the mode can be switched in the settings (Classic / 24H2+ / 24H2+ Layered / Test window). When Explorer restarts, AsciiLive re-embeds itself after a few seconds. On exit, the normal Windows wallpaper is restored.
+This is detected automatically. If the desktop doesn't look right on a particular build, the mode can be switched in the settings (Classic / 24H2+ / 24H2+ Layered / Test window). When Explorer restarts, AsciiLive re-embeds itself after a few seconds. When you switch virtual desktops, Explorer can put its own picture over the wallpaper or hide the layer; AsciiLive notices that right away and moves its windows back without reloading them. On exit, the normal Windows wallpaper is restored.
 
 </details>
 
