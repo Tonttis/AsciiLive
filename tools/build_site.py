@@ -161,7 +161,7 @@ def page(template, lang, path, head_html, parts):
     out = re.sub(r"\{\{T:(\w+)\}\}", lambda m: esc(tx[m[1]]), out)
     out, n = re.subn(r'(<(\w+)[^>]*?) data-t="(\w+)"([^>]*>)(</\2>)', lambda m: m[1] + m[4] + esc(tx[m[3]]) + m[5], out)
     # Prüfsumme an CSS und JS: Nach einer Änderung lädt der Browser sie neu, statt die alte Fassung aus dem Cache zu nehmen
-    out = re.sub(r'(style\.css|site\.js|community\.js)"', lambda m: f'{m[1]}?v={hashlib.sha256(open(os.path.join(ROOT, "site", m[1]), "rb").read()).hexdigest()[:10]}"', out)
+    out = re.sub(r'(style\.css|site\.js|scroll\.js|community\.js)"', lambda m: f'{m[1]}?v={hashlib.sha256(open(os.path.join(ROOT, "site", m[1]), "rb").read()).hexdigest()[:10]}"', out)
     left = re.findall(r"\{\{\w[^}]*\}\}|data-t=\"\w+\"", out)
     if left:
         sys.exit(f"Platzhalter übrig ({lang}/{path}): {left[:5]}")
@@ -197,7 +197,7 @@ for lang, i in LANGS.items():
     groups = [(c, [w for w in mine if w["category"] == c]) for c in dict.fromkeys(w["category"] for w in mine)]
     page(index, lang, "", head(lang, tx["title"], tx["description"], "", tx["ogTitle"], tx["ogDesc"], (app,), redirect=lang == "en"), {
         "GRID": grid(best, root), "FEATURES": feats(FEATURES[:3]), "ANDROIDLIST": "".join(f"<li>{esc(x[i])}</li>" for x in ANDROID), "LINUXLIST": "".join(f"<li>{esc(x[i])}</li>" for x in LINUX),
-        "STATS": "".join(f'<div class="stat reveal"><div class="v">{s[0].replace("{N}", N)}</div><div class="l">{esc(s[1 + i])}</div></div>' for s in STATS),
+        "STATS": "".join(f'<div class="stat"><div class="v">{s[0].replace("{N}", N)}</div><div class="l">{esc(s[1 + i])}</div></div>' for s in STATS),
         "WINGET": f'<p class="winget">{esc(tx["wingetLabel"])} <code>{esc(WINGET)}</code></p>' if WINGET else "",
         "DATA": data("", root, wallpapers=best, keepOrder=True, hero={w["id"]: w["name"] for w in mine}),
     })
