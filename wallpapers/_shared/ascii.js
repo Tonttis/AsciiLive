@@ -841,6 +841,7 @@ void main(){
 
     let simT = 0, last = performance.now(), acc = 0;
     const frameMs = 1000 / AW.clamp(+props.fps || 30, 1, 144);
+    if (window.__asciiRate) window.__asciiRate(1000 / frameMs); // Rust-App: ruft genau so oft auf wie nötig
     let raf = 0;
 
     function updateMouse(now, dt) {

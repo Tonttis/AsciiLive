@@ -1,0 +1,39 @@
+[package]
+name = "asciilive"
+version = "2.0.0-preview.2"
+edition = "2024"
+license = "CC-BY-NC-SA-4.0"
+publish = false
+
+[[bin]]
+name = "AsciiLive"
+path = "src/main.rs"
+
+[dependencies]
+v8 = "158"
+serde_json = "1"
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+memmap2 = "0.9"
+swash = "0.2"
+libloading = "0.8"
+sha2 = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Controls_Dialogs", "Win32_UI_HiDpi",
+    "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Console", "Win32_Globalization",
+    "Win32_Storage_FileSystem", "Win32_Networking_WinHttp", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Security", "Win32_System_Time", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_Com_StructuredStorage", "Win32_System_Variant",
+    "Foundation", "Foundation_Collections", "Media_Control", "Devices_Geolocation", "System_UserProfile", "Storage", "Storage_Streams",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

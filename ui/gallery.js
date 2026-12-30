@@ -59,6 +59,14 @@
     for (const e of document.querySelectorAll("[data-windows]")) e.hidden = true;
     for (const e of document.querySelectorAll("[data-needs-hotkeys]")) e.hidden = !can.hotkeys;
   }
+  /** Hilfe bei Problemen: Debug-Protokoll und Support-Datei. Die Texte bringt die App mit, bisher hat nur die Rust-Fassung diesen Abschnitt. */
+  function support(s) {
+    let e = $("supportSection"); if (!e) { e = document.createElement("section"); e.id = "supportSection"; const all = $("saverSection").parentNode.querySelectorAll("section"); all[all.length - 1].after(e); }
+    const row = (title, sub, act) => { const r = document.createElement("div"); r.className = "row"; const d = document.createElement("div"); for (const [c, t] of [["row-title", title], ["row-sub", sub]]) { const x = document.createElement("div"); x.className = c; x.textContent = t; d.append(x); } const b = document.createElement("div"); b.className = "row-actions"; b.style.flexShrink = "0"; b.append(...act); r.append(d, b); return r; };
+    const button = (t, cmd) => { const b = document.createElement("button"); b.className = "btn"; b.style.whiteSpace = "nowrap"; b.style.flexShrink = "0"; b.textContent = t; b.addEventListener("click", () => send(cmd)); return b; };
+    const sw = document.createElement("input"); sw.type = "checkbox"; sw.className = "switch"; sw.checked = !!s.on; sw.setAttribute("aria-label", s.log); sw.addEventListener("change", () => send("setting", { key: "debugLog", value: sw.checked }));
+    const h = document.createElement("h2"), g = document.createElement("div"); h.textContent = s.title; g.className = "group"; g.append(row(s.log, s.logSub, [button(s.open, "openLogs"), sw]), row(s.file, s.fileSub, [button(s.make, "supportFile")])); e.replaceChildren(h, g);
+  }
   function onMessage(msg) {
     if (!msg || typeof msg !== "object") return;
     if (msg.type === "state") {
@@ -75,6 +83,7 @@
       if (msg.accent) state.accent = msg.accent;
       if (msg.store) $("rowUpdates").hidden = $("saverSection").hidden = true; // Version aus dem Microsoft Store: Updates kommen von dort
       if (msg.platform === "linux") onLinux(msg.linux || {});
+      if (msg.support) support(msg.support);
       state.loc = msg.loc || null;
       const langChanged = msg.lang && msg.lang !== state.lang;
       state.lang = msg.lang || state.lang;

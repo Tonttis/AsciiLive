@@ -1,0 +1,80 @@
+name: Rust preview
+
+# Baut die Rust-Testversion auf einem echten Windows, spielt sie einmal durch und misst sie. Veröffentlicht nichts.
+on:
+  push:
+    branches: [ rust ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: { group: rust, cancel-in-progress: true }
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Bauen
+        working-directory: native
+        run: cargo build --release --locked
+      - name: Testen und packen
+        working-directory: native
+        run: |
+          cargo test --release --locked
+          python tools/pack.py
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Installer bauen
+        shell: pwsh
+        run: |
+          dotnet build installer/Setup/AsciiLiveSetup.csproj -c Release -o dist/setup-stub
+          $v = (Select-String -Path native/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          ./tools/pack-installer.ps1 -Stub dist/setup-stub/AsciiLiveSetup.exe -Source dist/AsciiLive-Rust -Version $v -Out dist/AsciiLive-Rust-Setup-win-x64.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: AsciiLive-Rust-win-x64
+          path: |
+            dist/AsciiLive-Rust-win-x64.zip
+            dist/AsciiLive-Rust-Setup-win-x64.exe
+      - name: Alle Wallpaper zeichnen
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force test | Out-Null
+          $ids = (Get-ChildItem dist/AsciiLive-Rust/wallpapers -Directory | Where-Object Name -NotLike '_*').Name -join ','
+          $p = Start-Process dist/AsciiLive-Rust/AsciiLive.exe -ArgumentList '--render', $ids, '--root', 'dist/AsciiLive-Rust/wallpapers', '--size', '960x540', '--seconds', '0.6', '--sim', '3', '--png', 'test/w-{}.png' -RedirectStandardOutput test/alle.txt -Wait -PassThru
+          Get-Content test/alle.txt | Select-Object -First 8; "Fehlerzeilen:"; Select-String -Path test/alle.txt -Pattern 'FEHLER|WARN' | Select-Object -First 40; "Ende: $($p.ExitCode)"
+      - name: App auf dem Desktop durchspielen
+        shell: pwsh
+        run: |
+          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep 8 }
+          $p = Start-Process dist/AsciiLive-Rust/AsciiLive.exe -ArgumentList '--render', 'kirschbluete,neonwolf,lavalampe,kacheln,matrix', '--root', 'dist/AsciiLive-Rust/wallpapers', '--size', '640x360', '--seconds', '40', '--zugleich', '4' -RedirectStandardOutput test/zugleich.txt -PassThru -Wait; Get-Content test/zugleich.txt; if ($p.ExitCode) { "FEHLER: Ende $($p.ExitCode)"; exit 1 }
+          foreach ($m in 'dcomp') {
+            $p = Start-Process dist/AsciiLive-Rust/AsciiLive.exe -ArgumentList '--tray', '--data', "$pwd\test\daten-$m", '--ausgabe', $m, '--monitore', '4', '--selftest', "$pwd\test\ausgabe-$m", '--kurz' -RedirectStandardOutput test/ausgabe-$m.txt -PassThru
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); "hängt" }; "== $m, Ende $($p.ExitCode)"; Get-Content test/ausgabe-$m.txt | Select-Object -Last 12; if ($p.ExitCode) { exit 1 }
+          }
+          (Get-CimInstance Win32_OperatingSystem).Caption + ' ' + [Environment]::OSVersion.Version
+          $p = Start-Process dist/AsciiLive-Rust/AsciiLive.exe -ArgumentList '--data', "$pwd\test\daten", '--debug', '--selftest', "$pwd\test\app" -RedirectStandardOutput test/app.txt -PassThru
+          if (-not $p.WaitForExit(420000)) { "hängt"; $p.Kill() }; "Ende: $($p.ExitCode)"; Get-Content test/app.txt
+      - name: Update von 1.9.0 durchspielen
+        shell: pwsh
+        run: native/tools/update-test.ps1 -Setup "$pwd\dist\AsciiLive-Rust-Setup-win-x64.exe" -Out "$pwd\test\update"
+      - name: Vergleich mit der .NET-App 1.9.0
+        if: always()
+        shell: pwsh
+        run: native/tools/vergleich.ps1 -Out "$pwd\test\dotnet.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: test
+          path: |
+            test/*.png
+            test/*.txt
+            test/app/*
+            test/update/*
+            test/ausgabe-*/*.png
