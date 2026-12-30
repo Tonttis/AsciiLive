@@ -49,22 +49,21 @@ pub fn build(cell: u32, chars: &[char], families: &[&str]) -> Atlas {
     let mut font = fonts.parse(&format!("{cell}px \"{fam}\""));
     let mut index = HashMap::new();
     for (i, &c) in chars.iter().enumerate() {
-        let cov = if c.is_whitespace() {
-            None
-        } else {
-            fonts.render(&mut font, &c.to_string(), 0.0, 0.0, 1, 1, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], None)
-        };
-        match cov {
-            Some(k) if k.data.iter().any(|&v| v > 0) => {
+        if c.is_whitespace() {
+            index.insert(c as u32, i as u16);
+            continue;
+        }
+        if !fonts.knows(&mut font, c) {
+            index.insert(c as u32, box_index);
+            continue;
+        }
+        if let Some(k) = fonts.render(&mut font, &c.to_string(), 0.0, 0.0, 1, 1, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], None) {
+            if k.data.iter().any(|&v| v > 0) {
                 blit(&mut rgba, stride, cell, i, &k);
-                index.insert(c as u32, i as u16);
             }
-            Some(_) => {
-                index.insert(c as u32, i as u16);
-            }
-            None => {
-                index.insert(c as u32, box_index);
-            }
+            index.insert(c as u32, i as u16);
+        } else {
+            index.insert(c as u32, box_index);
         }
     }
     // Kasten als Rahmen in der letzten Zelle
