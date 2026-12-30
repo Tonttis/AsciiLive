@@ -76,11 +76,13 @@ public sealed class TrayApp : ApplicationContext
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         bool firstRun = !File.Exists(Path.Combine(AppSettings.AppDataDir, "settings.json"));
         Settings = AppSettings.Load();
+        Features.Support.Detail = Settings.DebugLog;
         WebViewSetup.UserNetwork = Settings.UserNetwork;
         if (!Features.StoreApp.IsPackaged) _ = Task.Run(Updates.UpdateChecker.CleanUp);
         Loc.Set(Settings.Language);
         WebViewSetup.BrowserProcessExited += () => _ui.Post(_ => RecoverFromBrowserCrash(), null);
         Library.Scan();
+        Features.Support.Info($"{Library.Items.Count} wallpapers, {Screen.AllScreens.Length} monitor(s): {string.Join("; ", Monitors().Select(m => $"{m.Screen.DeviceName} {m.Screen.Bounds.Width}x{m.Screen.Bounds.Height} {Features.Support.Scale(m.Screen)} %"))}");
 
         _tray = new NotifyIcon { Icon = Program.AppIcon, Text = "AsciiLive", Visible = true, ContextMenuStrip = _menu };
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowGallery(); };
@@ -90,7 +92,7 @@ public sealed class TrayApp : ApplicationContext
         _watcher.PauseOnFullscreen = Settings.PauseOnFullscreen;
         _watcher.PauseWhenCovered = Settings.PauseWhenCovered;
         _watcher.PauseOnBattery = Settings.PauseOnBattery;
-        _watcher.HiddenMonitorsChanged += set => { _hiddenMonitors = set; UpdatePause(); };
+        _watcher.HiddenMonitorsChanged += set => { Features.Support.Debug(() => "Covered or on battery: " + (set.Count == 0 ? "none" : string.Join(", ", set))); _hiddenMonitors = set; UpdatePause(); };
         _watcher.Start();
 
         if (!Features.StoreApp.IsPackaged) Features.ScreenSaver.Refresh();
@@ -115,6 +117,8 @@ public sealed class TrayApp : ApplicationContext
         _focusTimer.Tick += (_, _) => CheckFocus();
         _weatherTimer.Tick += (_, _) => UpdateWeather();
         _dayNightTimer.Tick += (_, _) => CheckDayNight();
+        _sampleTimer.Tick += (_, _) => Sample();
+        UpdateSample();
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         _hotkeys.Pressed += OnHotkey;
         ApplyHotkeys();
@@ -230,7 +234,7 @@ public sealed class TrayApp : ApplicationContext
                 NotifyStatus();
                 return;
             }
-            Debug.WriteLine("Einbettung: " + _target.Description);
+            Features.Support.Info("Embedding: " + _target.Description);
         }
 
         if (refresh && !full) DesktopEmbedder.RefreshSystemWallpaper(); // vor den neuen Fenstern
@@ -243,6 +247,7 @@ public sealed class TrayApp : ApplicationContext
             var url = UrlFor(w, Settings.GetValues(w.Id), screen, area);
             if (_hosts.TryGetValue(key, out var existing))
             {
+                if (existing.WallpaperId != w.Id) Features.Support.Debug(() => $"{key}: {existing.WallpaperId} -> {w.Id}");
                 existing.WallpaperId = w.Id;
                 if (existing.Url != url) existing.Navigate(url);
                 continue;
@@ -255,8 +260,9 @@ public sealed class TrayApp : ApplicationContext
             host.Loaded += h => { PushExtras(h); if (NeedsTile(h.WallpaperId, "pomodoroTile")) h.PostJson(_pomodoro.ToJson()); _lastMedia = null; };
             _hosts[key] = host;
             host.Show();
+            Features.Support.Info($"{key}: new window with {w.Id}, {area.Width}x{area.Height} at {area.X},{area.Y}");
             if (!testWindow && _target != null && !host.Embed(_target))
-                Debug.WriteLine("Einbettung fehlgeschlagen für " + screen.DeviceName);
+                Features.Support.Error("Embedding failed on " + screen.DeviceName);
             host.Navigate(url); // wird nach der Initialisierung geladen
             created.Add(host);
         }
@@ -334,25 +340,28 @@ public sealed class TrayApp : ApplicationContext
         UpdateMouse();
     }
 
+    /// <summary>Ton, Systemdaten, laufende Titel und Pomodoro bekommen Community-Wallpaper nie, egal was in ihrem Manifest steht.</summary>
+    private static bool Trusted([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] WallpaperInfo? w) => w != null && w.Source != "community";
+
     /// <summary>Systemton nur abgreifen, wenn das Wallpaper ihn braucht ("audio": true oder eine Spektrum-Kachel).</summary>
     private bool NeedsAudio(string? id)
     {
         var w = Library.Find(id);
-        return w != null && (w.UsesAudio || w.HasTile("audioTile", Settings.GetValues(w.Id)));
+        return Trusted(w) && (w.UsesAudio || w.HasTile("audioTile", Settings.GetValues(w.Id)));
     }
 
     /// <summary>Systemdaten nur liefern, wenn eine Systemmonitor-Kachel im Layout ist.</summary>
     private bool NeedsSystem(string? id)
     {
         var w = Library.Find(id);
-        return w != null && w.HasTile("systemTile", Settings.GetValues(w.Id));
+        return Trusted(w) && w.HasTile("systemTile", Settings.GetValues(w.Id));
     }
 
     /// <summary>Steckt die Kachel aus dem Manifest-Eintrag (z. B. "mediaTile") im Layout?</summary>
     private bool NeedsTile(string? id, string manifestKey)
     {
         var w = Library.Find(id);
-        return w != null && w.HasTile(manifestKey, Settings.GetValues(w.Id));
+        return Trusted(w) && w.HasTile(manifestKey, Settings.GetValues(w.Id));
     }
 
     private async Task PumpMedia()
@@ -457,7 +466,7 @@ public sealed class TrayApp : ApplicationContext
             _weather = json;
             foreach (var h in _hosts.Values) if (!h.IsDisposed) h.PostJson(json);
         }
-        catch (Exception ex) { WebViewSetup.Log("Wetter: " + ex.Message); }
+        catch (Exception ex) { WebViewSetup.Log("Weather: " + ex.Message); }
         finally { _weatherBusy = false; }
     }
 
@@ -527,7 +536,7 @@ public sealed class TrayApp : ApplicationContext
             UpdateWeather(force: true);
             _gallery?.Post(new JsonObject { ["type"] = "location", ["loc"] = LocationParam() });
         }
-        catch (Exception ex) { WebViewSetup.Log("Standort: " + ex.Message); }
+        catch (Exception ex) { WebViewSetup.Log("Location: " + ex.Message); }
         finally { _locating = false; }
     }
 
@@ -599,7 +608,7 @@ public sealed class TrayApp : ApplicationContext
     private void PumpSystem()
     {
         string json;
-        try { json = _systemStats.ReadJson(); } catch (Exception ex) { WebViewSetup.Log("Systemdaten: " + ex.Message); return; }
+        try { json = _systemStats.ReadJson(); } catch (Exception ex) { WebViewSetup.Log("System data: " + ex.Message); return; }
         foreach (var h in _hosts.Values)
             if (!h.IsDisposed && !h.IsPaused && NeedsSystem(h.WallpaperId)) h.PostJson(json);
     }
@@ -667,12 +676,15 @@ public sealed class TrayApp : ApplicationContext
                        Slots().All(m => Library.Find(WallpaperIdFor(m.Key)) == null || _hosts.ContainsKey(m.Key));
         if (healthy) { _restartAttempts = 0; return; }
         if (_restartAttempts++ > 30) return; // nach ca. einer Minute aufgeben, um keine Endlosschleife zu bauen
-        Debug.WriteLine("Einbettung verloren – bette neu ein");
+        Features.Support.Info($"Embedding lost (Explorer restarted?), trying again, attempt {_restartAttempts}");
         Sync(rebuild: true);
     }
 
-    private void OnDisplayChanged(object? sender, EventArgs e) =>
+    private void OnDisplayChanged(object? sender, EventArgs e)
+    {
+        Features.Support.Info("Monitors changed: " + string.Join("; ", Screen.AllScreens.Select(s => $"{s.DeviceName} {s.Bounds.Width}x{s.Bounds.Height}")));
         _ui.Post(_ => { _displayDebounce.Stop(); _displayDebounce.Start(); }, null);
+    }
 
     // ================================================================== Aktionen (Galerie & Tray)
 
@@ -745,6 +757,7 @@ public sealed class TrayApp : ApplicationContext
 
     public void SetSetting(string key, JsonNode? value)
     {
+        Features.Support.Debug(() => $"Setting {key} = {Features.Support.Clean(key, value)?.ToJsonString()}");
         switch (key)
         {
             case "autostart":
@@ -803,6 +816,11 @@ public sealed class TrayApp : ApplicationContext
                 Program.RestartOnExit = true; // die Netzsperre ist eine Startoption des Browsers und lässt sich nicht im Betrieb ändern
                 _ui.Post(_ => ExitApp(), null);
                 return;
+            case "debugLog":
+                Settings.DebugLog = Features.Support.Detail = value?.GetValue<bool>() ?? false;
+                foreach (var h in _hosts.Values) h.WatchErrors();
+                UpdateSample();
+                break;
             case "pet":
                 Settings.Pet = value?.GetValue<string>() ?? "";
                 Settings.Save();
@@ -843,7 +861,7 @@ public sealed class TrayApp : ApplicationContext
                     int min = key == "saverMinutes" && int.TryParse(value?.ToString(), out var v) ? v : Features.ScreenSaver.Minutes;
                     Features.ScreenSaver.Set(on, min);
                 }
-                catch (Exception ex) { WebViewSetup.Log("Bildschirmschoner: " + ex.Message); _gallery?.PostToast(Loc.Get("saverFailed") + ex.Message); }
+                catch (Exception ex) { WebViewSetup.Log("Screen saver: " + ex.Message); _gallery?.PostToast(Loc.Get("saverFailed") + ex.Message); }
                 _gallery?.PostState();
                 return;
             case "saverWallpaper":
@@ -865,6 +883,7 @@ public sealed class TrayApp : ApplicationContext
             "user" => WallpaperLibrary.UserDir,
             "builtin" => WallpaperLibrary.BuiltinDir,
             "clips" => ClipDir,
+            "logs" => Features.Support.Folder,
             _ => Library.Find(target)?.Folder,
         };
         if (path == null || !Directory.Exists(path)) return;
@@ -1233,7 +1252,7 @@ public sealed class TrayApp : ApplicationContext
     {
         if (_gallery == null || _gallery.IsDisposed) { _perfTimer.Stop(); return; }
         Features.PerfMonitor.Sample s;
-        try { s = _perf.Read(); } catch (Exception ex) { WebViewSetup.Log("Leistung: " + ex.Message); return; }
+        try { s = _perf.Read(); } catch (Exception ex) { WebViewSetup.Log("Performance: " + ex.Message); return; }
         static double R(double v) => Math.Round(v, 1);
         _gallery.Post(new JsonObject
         {
@@ -1249,6 +1268,44 @@ public sealed class TrayApp : ApplicationContext
             ["total"] = _hosts.Count,
             ["fps"] = Settings.FpsMax,
         });
+    }
+
+    // ================================================================== Debug-Protokoll und Support-Datei
+
+    private readonly System.Windows.Forms.Timer _sampleTimer = new() { Interval = 60_000 };
+    private readonly Features.PerfMonitor _samplePerf = new(); // eigener Zähler: der andere misst von Anzeige zu Anzeige
+
+    /// <summary>Mit Debug-Protokoll einmal pro Minute CPU und Speicher mitschreiben.</summary>
+    private void UpdateSample()
+    {
+        if (Settings.DebugLog && !_exiting) { if (!_sampleTimer.Enabled) { _samplePerf.Read(); _sampleTimer.Start(); } }
+        else _sampleTimer.Stop();
+    }
+
+    private void Sample() => Features.Support.Debug(() =>
+    {
+        var s = _samplePerf.Read();
+        return FormattableString.Invariant($"CPU {s.Cpu:0.0} % (app {s.AppCpu:0.0}, WebView2 {s.WebCpu:0.0}), memory {s.RamBytes / 1048576} MB (app {s.AppRamBytes / 1048576}), {s.Processes} processes, {_hosts.Values.Count(h => !h.IsDisposed && !h.IsPaused)} of {_hosts.Count} wallpapers running");
+    });
+
+    /// <summary>Support-Datei auf den Desktop legen (Einstellungen oder Menü am Tray-Symbol).</summary>
+    public void CreateSupportFile()
+    {
+        var live = new List<string>
+        {
+            "Embedding: " + (_target?.Description ?? "none") + ", setting: " + AppSettings.EmbedModeToString(Settings.EmbedMode),
+            "Paused by hand: " + Settings.Paused + ", hidden monitors: " + (_hiddenMonitors.Count == 0 ? "none" : string.Join(", ", _hiddenMonitors)),
+            "Hotkeys taken by other programs: " + (string.Join(", ", _hotkeys.Status.Where(x => !x.Value).Select(x => x.Key)) is { Length: > 0 } taken ? taken : "none"),
+        };
+        foreach (var (key, h) in _hosts)
+            live.Add($"{key}: {h.WallpaperId}, {(h.IsDisposed ? "closed" : !h.Ready ? "starting" : h.IsPaused ? "paused" : "running")}, {(h.IsEmbeddedAlive ? "embedded" : "NOT embedded")}, {h.Area.Width}x{h.Area.Height} at {h.Area.X},{h.Area.Y}");
+        try
+        {
+            var s = _samplePerf.Read();
+            live.Add(FormattableString.Invariant($"Memory: {s.RamBytes / 1048576} MB in {s.Processes} processes"));
+        }
+        catch { /* dann ohne */ }
+        if (Program.WriteSupportFile(Settings, live)) Notify(Loc.Get("supportDone"));
     }
 
     // ================================================================== Sperrbildschirm
@@ -1283,7 +1340,7 @@ public sealed class TrayApp : ApplicationContext
         }
         catch (Exception ex)
         {
-            WebViewSetup.Log("Sperrbildschirm: " + ex.Message);
+            WebViewSetup.Log("Lock screen: " + ex.Message);
             if (manual) Notify(Loc.Get("lockFailed") + ex.Message);
         }
         finally { _lockBusy = false; }
@@ -1359,6 +1416,7 @@ public sealed class TrayApp : ApplicationContext
                 ["focusWork"] = Settings.FocusWork,
                 ["focusRest"] = Settings.FocusRest,
                 ["userNetwork"] = Settings.UserNetwork,
+                ["debugLog"] = Settings.DebugLog,
                 ["saverOn"] = SafeSaver(),
                 ["saverMinutes"] = Features.ScreenSaver.Minutes.ToString(),
                 ["saverWallpaper"] = Settings.SaverWallpaper,
@@ -1421,7 +1479,7 @@ public sealed class TrayApp : ApplicationContext
         try { rel = await Updates.UpdateChecker.GetLatestAsync(); }
         catch (Exception ex)
         {
-            WebViewSetup.Log("Update-Prüfung: " + ex.Message);
+            WebViewSetup.Log("Update check: " + ex.Message);
             if (manual) Notify(Loc.Get("updateFailed"));
             return;
         }
@@ -1446,10 +1504,10 @@ public sealed class TrayApp : ApplicationContext
                     if (Updates.UpdateChecker.CanSelfUpdate(rel))
                     {
                         try { Updates.UpdateChecker.StartSelfUpdate(rel); break; }
-                        catch (Exception ex) { WebViewSetup.Log("Update starten: " + ex.Message); } // dann eben über den Browser
+                        catch (Exception ex) { WebViewSetup.Log("Starting the update: " + ex.Message); } // dann eben über den Browser
                     }
                     try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Updates.UpdateChecker.SafeUrl(rel.DownloadUrl ?? rel.PageUrl)) { UseShellExecute = true }); }
-                    catch (Exception ex) { WebViewSetup.Log("Download öffnen: " + ex.Message); }
+                    catch (Exception ex) { WebViewSetup.Log("Opening the download: " + ex.Message); }
                     break;
                 case Updates.UpdateChoice.Skip:
                     Settings.SkippedVersion = rel.Tag;
@@ -1539,6 +1597,7 @@ public sealed class TrayApp : ApplicationContext
         _menu.Items.Add(new ToolStripMenuItem(Loc.Get("setLockScreen"), null, async (_, _) => await SetLockScreen(manual: true)) { Enabled = _hosts.Count > 0, ShortcutKeyDisplayString = HotkeyText("lockscreen") });
         _menu.Items.Add(new ToolStripMenuItem(Loc.Get("reembed"), null, (_, _) => Sync(rebuild: true)));
         if (!Features.StoreApp.IsPackaged) _menu.Items.Add(new ToolStripMenuItem(Loc.Get("checkUpdates"), null, async (_, _) => await CheckForUpdates(manual: true)));
+        _menu.Items.Add(new ToolStripMenuItem(Loc.Get("supportFile"), null, (_, _) => CreateSupportFile())); // auch hier, falls sich die Galerie nicht öffnet
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(new ToolStripMenuItem(Loc.Get("exit"), null, (_, _) => ExitApp()));
     }
@@ -1587,6 +1646,7 @@ public sealed class TrayApp : ApplicationContext
         _focusTimer.Stop();
         _weatherTimer.Stop();
         _dayNightTimer.Stop();
+        _sampleTimer.Stop();
         _hotkeys.Dispose();
         _updateForm?.Close();
         _audio.Stop();
@@ -1622,6 +1682,7 @@ public sealed class TrayApp : ApplicationContext
             _focusTimer.Dispose();
             _weatherTimer.Dispose();
             _dayNightTimer.Dispose();
+            _sampleTimer.Dispose();
             _hotkeys.Dispose();
             _audio.Dispose();
             _tray.Dispose();

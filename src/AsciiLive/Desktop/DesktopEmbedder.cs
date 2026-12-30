@@ -41,7 +41,7 @@ public static class DesktopEmbedder
         var progman = FindWindow("Progman", null);
         if (progman == IntPtr.Zero)
         {
-            Debug.WriteLine("Progman nicht gefunden (läuft Explorer?)");
+            Features.Support.Error("Progman not found (is Explorer running?)");
             return null;
         }
 
@@ -133,7 +133,7 @@ public static class DesktopEmbedder
         }
         catch (Exception ex)
         {
-            Debug.WriteLine("Wallpaper-Refresh fehlgeschlagen: " + ex.Message);
+            Features.Support.Error("Windows background could not be refreshed: " + ex.Message);
         }
     }
 }

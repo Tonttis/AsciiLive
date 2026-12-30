@@ -100,8 +100,11 @@ public sealed class WallpaperHostForm : Form
         {
             if (!IsDisposed && _pendingUrl != null) _web.CoreWebView2.Navigate(_pendingUrl);
         });
-        _web.CoreWebView2.NavigationCompleted += async (_, _) =>
+        WatchErrors();
+        _web.CoreWebView2.NavigationCompleted += async (_, e) =>
         {
+            if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) Features.Support.Error($"{Screen.DeviceName}: {WallpaperId} did not load: {e.WebErrorStatus} {e.HttpStatusCode}");
+            else Features.Support.Debug(() => $"{Screen.DeviceName}: {WallpaperId} loaded after {Environment.TickCount64 - _navigatedAt} ms");
             Loaded?.Invoke(this);
             // Pausenzustand nach jedem Laden erneut setzen
             if (_paused) await ApplyPauseAsync();
@@ -110,8 +113,20 @@ public sealed class WallpaperHostForm : Form
         if (_pendingUrl != null) _web.CoreWebView2.Navigate(_pendingUrl);
     }
 
+    private long _navigatedAt = Environment.TickCount64;
+    private bool _watching;
+
+    /// <summary>Fehler aus dem Wallpaper mitschreiben, falls das Debug-Protokoll an ist.</summary>
+    public void WatchErrors()
+    {
+        if (_watching || !Features.Support.Detail || IsDisposed || _web.CoreWebView2 == null) return;
+        _watching = true;
+        WebViewSetup.WatchErrors(_web.CoreWebView2, Screen.DeviceName);
+    }
+
     public void Navigate(string url)
     {
+        _navigatedAt = Environment.TickCount64;
         _pendingUrl = url;
         if (Ready) _web.CoreWebView2.Navigate(url);
     }
@@ -170,7 +185,7 @@ public sealed class WallpaperHostForm : Form
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine("Pause: " + ex.Message);
+            Features.Support.Debug(() => "Pause: " + ex.Message);
         }
     }
 
