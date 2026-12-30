@@ -33,8 +33,7 @@ pub const GLYPH_RAMP: &str = " .:-=+*#%@";
 /// Bildest Helligkeit 0..255 auf einen Index der Glyphen-Rampe (monoton).
 pub fn glyph_for_luminance(l: u8) -> u16 {
     let n = GLYPH_RAMP.len();
-    let i = (l as usize * n) / 256;
-    GLYPH_RAMP.as_bytes()[i.min(n - 1)] as u16
+    ((l as usize * n) / 256).min(n - 1) as u16
 }
 
 #[cfg(test)]
