@@ -84,6 +84,23 @@ json.dump([{"id": x["slug"], "query": x["query"]} for x in layouts], open(os.pat
 
 CSP = ('<meta http-equiv="Content-Security-Policy" content="default-src \'self\' blob: data:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\'; '
        'connect-src \'self\' blob: data:; worker-src \'self\' blob:; frame-src \'none\'; object-src \'none\'; form-action \'none\'; base-uri \'none\'">')
+# Steht vor allem anderen in der Datei: Der Browser legt den Kopf dann selbst an, und kein Kommentar oder Skript des Wallpapers kommt der Regel
+# zuvor. Direkt aufgerufen (ohne den abgeschotteten Rahmen der Galerie) bricht die Seite auf der Website ab, bevor fremder Code läuft.
+GUARD = ('<!doctype html><meta charset="utf-8">' + CSP + '<script>if(location.hostname==="samet04.github.io"&&self.origin!=="null"){window.stop();location.replace("/AsciiLive/community/")}</script>\n')
+TYPES = {".html", ".js", ".json", ".css", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".txt", ".md", ".woff2", ".mp4", ".webm"}  # wie in den Apps
+
+
+def check_files(root):
+    """Nur Dateien, die auch die Apps laden, und keine SVG-Bilder mit Skripten (die liefen beim direkten Öffnen)."""
+    for r, _, fs in os.walk(root):
+        for f in fs:
+            p = os.path.join(r, f)
+            if os.path.splitext(f)[1].lower() not in TYPES:
+                sys.exit(f"{p}: Dateityp nicht erlaubt")
+            if f.lower().endswith(".svg") and re.search(r"<\s*([\w.-]+:)?(script|foreignobject|iframe|handler)|\son\w+\s*=|javascript:|<!entity|<\?xml-stylesheet", open(p, encoding="utf-8").read(), re.I):
+                sys.exit(f"{p}: SVG mit Skript")
+
+
 cwall = []
 # Brücke für „Handy und PC verbinden“: eine Seite ohne Vorlage, der QR-Code zeigt auf /connect/#…
 os.makedirs(os.path.join(OUT, "connect"), exist_ok=True)
@@ -96,15 +113,15 @@ for d in sorted(os.listdir(src)) if os.path.isdir(src) else []:
     if not SLUG.match(d):
         sys.exit(f"community/wallpapers/{d}: Name nur aus a-z, 0-9 und -")
     m = json.load(open(os.path.join(src, d, "wallpaper.json"), encoding="utf-8"))
+    check_files(os.path.join(src, d))
     dest = os.path.join(OUT, "community", "wallpapers", d)
     shutil.copytree(os.path.join(src, d), dest)
     shutil.make_archive(dest, "zip", src, d)
     for r, _, fs in os.walk(dest):  # fremder Code: auf der Website genauso ohne Internet wie in der App
         for f in fs:
             if f.lower().endswith((".html", ".htm")):
-                h = open(os.path.join(r, f), encoding="utf-8").read()
-                h, n = re.subn(r"<head(\s[^>]*)?>", lambda x: x[0] + CSP, h, count=1, flags=re.I)
-                open(os.path.join(r, f), "w", encoding="utf-8", newline="").write(h if n else "<!doctype html>" + CSP + h)
+                h = open(os.path.join(r, f), encoding="utf-8-sig").read()
+                open(os.path.join(r, f), "w", encoding="utf-8", newline="").write(GUARD + h)
     ml = lambda k: {l: ((m.get("i18n") or {}).get(l) or {}).get(k) or m.get(k, "") for l in LANGS}
     files = sorted(os.path.relpath(os.path.join(r, f), dest).replace(os.sep, "/") for r, _, fs in os.walk(dest) for f in fs)
     entry = lambda f: (lambda b: {"path": f, "size": len(b), "sha256": hashlib.sha256(b).hexdigest()})(open(os.path.join(dest, f), "rb").read())

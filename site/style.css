@@ -347,7 +347,7 @@ html { scrollbar-color: #34343a var(--bg); }
 .zoom { position: relative; }
 .zoom-pin { position: relative; height: 100vh; height: 100svh; min-height: 520px; overflow: hidden; overflow: clip; display: flex; align-items: center; }
 .motion .zoom { height: 420vh; height: 420svh; }
-.zoom canvas { position: absolute; inset: 0; width: 100%; height: 100%; } .zoom.gl canvas { display: block; }
+.zoom canvas { position: absolute; inset: 0; width: 100%; height: 100%; } .zoom.gl canvas { display: block; } .motion .zoom.nogl { height: auto; } .motion .zoom.nogl .zoom-pin { position: relative; }
 .zoom-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .zoom.gl .zoom-still { display: none; }
 .zoom-shade { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, var(--bg) max(6%, 50% - 640px), rgba(15, 15, 16, .88) max(32%, 50% - 180px), rgba(15, 15, 16, 0) max(60%, 50% + 160px)), linear-gradient(180deg, var(--bg), rgba(15, 15, 16, 0) 14%, rgba(15, 15, 16, 0) 86%, var(--bg)); }
 .zoom-text { position: relative; width: 100%; max-width: 1160px; margin: 0 auto; padding: 0 28px; }
@@ -355,6 +355,7 @@ html { scrollbar-color: #34343a var(--bg); }
 .zoom.gl .zoom-cap { display: block; opacity: 0; } .zoom.gl .zoom-count { display: block; }
 .zoom-count { margin: 26px 0 0; font: 500 14px var(--mono); color: var(--muted); } .zoom-count b { color: var(--brand); font-weight: 700; font-variant-numeric: tabular-nums; }
 
+#wallpapers { overflow-x: hidden; overflow-x: clip; } /* 100vw zählt den Scrollbalken mit */
 .drift { display: grid; gap: 26px; margin: 0 calc(50% - 50vw); overflow: hidden; overflow: clip; padding: 6px 0; }
 .drift-row { display: flex; gap: 20px; width: max-content; padding: 0 28px; will-change: transform; } .drift-row .tile { width: clamp(230px, 25vw, 400px); animation: none; }
 
