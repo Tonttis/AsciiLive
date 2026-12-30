@@ -93,6 +93,7 @@ mod tests {
         assert_eq!(s.next(), 1);
         assert_eq!(s.next(), 1);
         s.set_paused(false);
+        assert_eq!(s.next(), 1);
         assert_eq!(s.next(), 2);
     }
 
