@@ -136,7 +136,8 @@ void main(){
   }
   // Kommt der Grafikkontext abhanden (Handy im Hintergrund), zeigt die Seite wieder das Standbild
   cv.addEventListener("webglcontextlost", () => { gl = null; zoom.classList.remove("gl"); });
-  new IntersectionObserver((es, o) => { if (es.some((e) => e.isIntersecting)) { o.disconnect(); initZoom().catch(() => { /* Standbild bleibt */ }); } }, { rootMargin: "150% 0px" }).observe(zoom);
+  // Ohne WebGL: ruhiges Standbild in normaler Höhe
+  new IntersectionObserver((es, o) => { if (es.some((e) => e.isIntersecting)) { o.disconnect(); initZoom().catch(() => { /* Standbild bleibt */ }).then(() => { if (!gl) { zoom.classList.add("nogl"); measure(); } }); } }, { rootMargin: "150% 0px" }).observe(zoom);
 
   // ---------------------------------------------------------------- 3. Reihen, Satz, Handy, Bildschirme
   const grid = $("grid"), rows = grid ? [...grid.querySelectorAll(".drift-row")] : [];
