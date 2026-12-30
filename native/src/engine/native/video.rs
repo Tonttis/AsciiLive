@@ -90,21 +90,22 @@ mod tests {
         let mut s = Sampler::new(3);
         assert_eq!(s.next(), 0);
         s.set_paused(true);
-        assert_eq!(s.next(), 0);
-        assert_eq!(s.next(), 0);
-        s.set_paused(false);
         assert_eq!(s.next(), 1);
+        assert_eq!(s.next(), 1);
+        s.set_paused(false);
+        assert_eq!(s.next(), 2);
     }
 
     #[test]
     fn grid_follows_luminance_and_tints_from_the_frame() {
         let mut f = gray(0);
-        for y in 2..4 {
+        for y in 0..4 {
             for x in 2..4 {
                 let i = (y * 4 + x) * 3;
-                f.rgb[i] = 255;
-                f.rgb[i + 1] = 255;
-                f.rgb[i + 2] = 255;
+                let v = if y < 2 { 128 } else { 255 };
+                f.rgb[i] = v;
+                f.rgb[i + 1] = v;
+                f.rgb[i + 2] = v;
             }
         }
         let mut grid = Grid::new(2, 2);
