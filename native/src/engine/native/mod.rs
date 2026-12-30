@@ -1,5 +1,6 @@
 //! Der native Wallpaper-Pfad: Zell-Raster und Helligkeit-zu-Glyph-Zuordnung.
 //! Die CPU füllt nur dieses Raster; der Renderer zeichnet alle Glyphen aus dem Atlas.
+pub mod video;
 
 /// Pro Zelle ein Glyphen-Index (in den kombinierten Zeichensatz) und ein premultipliziertes RGBA8-Farbwort.
 pub struct Grid {
