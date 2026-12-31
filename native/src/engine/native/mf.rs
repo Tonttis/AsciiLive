@@ -91,15 +91,16 @@ fn nv12_downsample(p: &[u8], w: u32, h: u32, stride: usize, rot: u32, cols: u32,
                 270 => (1.0 - v, u),
                 _ => (u, v),
             };
-            let sx = (sx_f * w as f32) as usize;
-            let sy = (sy_f * h as f32) as usize;
+            let sx = ((sx_f * w as f32) as usize).clamp(2, w.saturating_sub(3));
+            let sy = ((sy_f * h as f32) as usize).clamp(2, h.saturating_sub(3));
             let i = sy * stride + sx;
             if i >= p.len() {
                 continue;
             }
             let y = p[i];
             let uv = uv_base + (sy / 2) * stride + (sx / 2) * 2;
-            let (uu, vv) = if uv + 1 < p.len() { (p[uv], p[uv + 1]) } else { (128, 128) };
+            let (mut uu, mut vv) = if uv + 1 < p.len() { (p[uv], p[uv + 1]) } else { (128u8, 128u8) };
+            if uu < 16 && vv < 16 { uu = 128; vv = 128; }   // ungueltige Chroma (Decoderrand) neutral
             let (r, g, b) = yuv2rgb(y, uu, vv);
             let c = ((ry + offy) * cols as usize + (rx + offx)) * 3;
             rgb[c] = r;
