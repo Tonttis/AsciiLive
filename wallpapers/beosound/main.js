@@ -827,7 +827,7 @@
 
   AW.run({
     colorMode: "rgb",
-    props: { fontSize: 10, glow: 0.15, fps: 30, background: "#04060a", accent: "#d9a441", eq: true, queue: false, demo: false },
+    props: { fontSize: 8, glow: 0.15, fps: 30, background: "#04060a", accent: "#d9a441", eq: true, queue: false, demo: false },
     init(s) {
       CS = window.AsciiCells ? AsciiCells(s) : null;
       camFull();

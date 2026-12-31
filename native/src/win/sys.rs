@@ -223,10 +223,10 @@ fn read_media(m: &mut Media) -> Option<Value> {
     let key = format!("{title}|{artist}|{album}"); let mut o = json!({ "type": "media", "title": title, "artist": artist, "album": album, "playing": playing, "pos": (pos * 10.0).round() / 10.0, "dur": (dur * 10.0).round() / 10.0 });
     if key != m.key { m.art = p.Thumbnail().ok().and_then(|t| art(&t)); m.key = key; o["art"] = m.art.clone().into(); } Some(o)
 }
-/// Albumbild auf 24 x 24 Punkte verkleinert, rohe RGB-Werte in Base64
+/// Albumbild auf 64 x 64 Punkte verkleinert, rohe RGB-Werte in Base64
 fn art(t: &windows::Storage::Streams::IRandomAccessStreamReference) -> Option<String> {
     let s = t.OpenReadAsync().ok()?.join().ok()?; let n = s.Size().ok()?.min(8 << 20) as u32; let r = windows::Storage::Streams::DataReader::CreateDataReader(&s).ok()?; r.LoadAsync(n).ok()?.join().ok()?; let mut b = vec![0u8; n as usize]; r.ReadBytes(&mut b).ok()?;
-    let i = image::load_from_memory(&b).ok()?.into_rgb8(); let q = i.width().min(i.height()); let i = image::imageops::crop_imm(&i, (i.width() - q) / 2, (i.height() - q) / 2, q, q).to_image(); Some(base64(&image::imageops::resize(&i, 24, 24, image::imageops::FilterType::CatmullRom)))
+    let i = image::load_from_memory(&b).ok()?.into_rgb8(); let q = i.width().min(i.height()); let i = image::imageops::crop_imm(&i, (i.width() - q) / 2, (i.height() - q) / 2, q, q).to_image(); Some(base64(&image::imageops::resize(&i, 64, 64, image::imageops::FilterType::CatmullRom)))
 }
 fn base64(d: &[u8]) -> String { const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; d.chunks(3).flat_map(|c| { let v = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32; (0..4).map(move |i| if i <= c.len() { T[(v >> (18 - 6 * i) & 63) as usize] as char } else { '=' }) }).collect() }
 pub fn unbase64(t: &str) -> Vec<u8> { let (mut o, mut a, mut n) = (vec![], 0u32, 0); for b in t.bytes() { let v = match b { b'A'..=b'Z' => b - 65, b'a'..=b'z' => b - 71, b'0'..=b'9' => b + 4, b'+' => 62, b'/' => 63, _ => continue }; a = a << 6 | v as u32; n += 6; if n >= 8 { n -= 8; o.push((a >> n) as u8); } } o }

@@ -17,9 +17,10 @@
     "fontSize": {
       "type": "slider",
       "label": "Zeichengröße (px)",
-      "min": 6,
+      "min": 5,
       "max": 24,
       "step": 1,
+      "default": 8,
       "default": 10
     },
     "glow": {
