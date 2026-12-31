@@ -136,6 +136,7 @@ impl App {
     fn start(&mut self) {
         match engine::egl() { Ok(e) => log(&format!("ascii live {} | {}", env!("CARGO_PKG_VERSION"), e.info)), Err(e) => { error(&e); message(&(t("noGraphics") + &e), MB_ICONERROR); } }
         sys::queue_server(self.dirs.builtin.clone());
+        if self.s.get("values")["builtin/beosound"]["queue"] == true { let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::PathBuf::from)).unwrap_or_default(); std::thread::spawn(move || { let r = sys::spicetify_setup(&dir, false); if r == "installing" { post(move |a| a.toast(&t("bridgeInstall"))); } }); }
         for l in self.facts().lines() { log(l); }
         if !self.test { saver::refresh(); } self.tray(NIM_ADD); self.apply_hotkeys(false); self.timer(T::Watch, 1000); self.timer(T::Minute, 20000);
         let p = self.s.get("playlist").clone(); if p["enabled"] == true && p["interval"].as_i64().unwrap_or(0) <= 0 && self.items().len() > 1 { self.step(1, true); }
@@ -226,6 +227,7 @@ impl App {
     fn update_pause(&mut self) { let all = desktop::monitors(); for k in self.hosts.keys().cloned().collect::<Vec<_>>() { let hid = if k == SPAN { all.iter().all(|m| self.hidden.contains(&m.key)) } else { self.hidden.contains(&k) }; let p = self.s.b("paused") || hid; self.pause_view(&k, p, false); } self.feeds(); }
     fn watch(&mut self) {
         let hid = desktop::hidden(&desktop::monitors(), self.s.b("pauseOnFullscreen"), self.s.b("pauseWhenCovered"), self.s.b("pauseOnBattery")); if hid != self.hidden { debug(|| format!("verdeckt: {hid:?}")); self.hidden = hid; self.update_pause(); self.status(); }
+        for h in self.hosts.values() { if let Some(p) = h.place.as_ref() { desktop::restore_parent(p); } }
         if !self.windowed() && !self.busy && (self.hosts.values().any(|h| h.place.as_ref().is_some_and(|p| !desktop::attached(h.hwnd, p))) || (self.warned && self.hosts.is_empty())) { self.busy = true; self.sync(false); self.busy = false; }
     }
     pub fn browser_gone(&mut self) { if let Some((h, _)) = self.gallery.take() { unsafe { let _ = DestroyWindow(h); } } for k in self.hosts.iter().filter(|h| matches!(h.1.view, Some(View::Web(_)))).map(|h| h.0.clone()).collect::<Vec<_>>() { if let Some(h) = self.hosts.remove(&k) { Self::close(h); } } self.timer(T::Display, 1500); }
@@ -295,7 +297,7 @@ impl App {
         for (k, h) in &mut self.hosts { if h.id == id && (all || k == monitor) { h.url.clear(); } } // auch bei gleicher Adresse frisch anfangen
         self.sync(false); self.restart_playlist(); self.update_weather(false); self.locate(false); self.schedule_lock();
     }
-    fn set_values(&mut self, id: &str, v: Value) { if !v.is_object() { return; } let beosound_queue = id == "builtin/beosound" && v["queue"] == true; self.s.group("values").insert(id.into(), v); self.s.save(); if beosound_queue { let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_default(); std::thread::spawn(move || { let r = sys::spicetify_setup(&dir); post(move |a| a.toast(&if r == "ok" { t("bridgeReady") } else { t("bridgeInstall") })); }); } if self.hosts.values().any(|h| h.id == id) { self.sync(false); } self.update_weather(false); self.locate(false); self.feeds(); }
+    fn set_values(&mut self, id: &str, v: Value) { if !v.is_object() { return; } let beosound_queue = id == "builtin/beosound" && v["queue"] == true; self.s.group("values").insert(id.into(), v); self.s.save(); if beosound_queue { let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_default(); std::thread::spawn(move || { let r = sys::spicetify_setup(&dir, true); post(move |a| a.toast(&if r == "ok" { t("bridgeReady") } else { t("bridgeInstall") })); }); } if self.hosts.values().any(|h| h.id == id) { self.sync(false); } self.update_weather(false); self.locate(false); self.feeds(); }
     fn stop_wall(&mut self, m: &str) { if matches!(m, "" | "all" | "span") { self.s.set("defaultWallpaper", Value::Null); self.s.set("monitorWallpapers", json!({})); } else { self.s.group("monitorWallpapers").insert(m.into(), "".into()); } self.s.save(); self.sync(false); }
     fn set_paused(&mut self, p: bool) { self.s.set("paused", p); self.s.save(); self.update_pause(); self.status(); }
     fn items(&self) -> Vec<String> { let mut o: Vec<String> = vec![]; for i in self.s.get("playlist")["items"].as_array().into_iter().flatten().filter_map(|i| i.as_str()) { if self.find(i).is_some() && !o.iter().any(|x| x == i) { o.push(i.into()); } } o }

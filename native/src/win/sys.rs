@@ -39,7 +39,14 @@ pub fn json_get(url: &str) -> Result<Value, String> { let (c, b) = http(url, 4 <
 /// wir legen sie als queue.json in den BeoSound-Ordner; das Wallpaper liest sie per fetch.
 pub fn queue_server(builtin: std::path::PathBuf) {
     std::thread::spawn(move || {
-        let l = match std::net::TcpListener::bind(("127.0.0.1", 32123)) { Ok(l) => l, Err(_) => return };
+        // Port kann von einer anderen Instanz belegt sein: erneut versuchen, bis wir ihn haben,
+        // damit eine Instanz die Bruecke nicht verliert und sie uebernimmt, sobald der Halter endet.
+        let l = loop {
+            match std::net::TcpListener::bind(("127.0.0.1", 32123)) {
+                Ok(l) => break l,
+                Err(_) => std::thread::sleep(std::time::Duration::from_secs(5)),
+            }
+        };
         for stream in l.incoming() {
             let Ok(mut s) = stream else { continue };
             let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
@@ -75,10 +82,43 @@ pub fn queue_server(builtin: std::path::PathBuf) {
 pub fn has_proxy() -> bool { unsafe { let mut c = WINHTTP_CURRENT_USER_IE_PROXY_CONFIG::default(); if WinHttpGetIEProxyConfigForCurrentUser(&mut c).is_err() { return false; } let y = !c.lpszProxy.is_null() || !c.lpszAutoConfigUrl.is_null(); for p in [c.lpszProxy, c.lpszProxyBypass, c.lpszAutoConfigUrl] { if !p.is_null() { let _ = GlobalFree(Some(HGLOBAL(p.0 as *mut _))); } } y } }
 
 // ------------------------------------------------------------------ Spicetify-Bruecke (BeoSound)
+/// `beosound-queue.js` in die extensions-Zeile von config-xpui.ini bringen: vorhandene Werte
+/// behalten und unter [AdditionalOptions] einsetzen (ans Dateiende laende die Zeile unter
+/// [Backup], und spicetify ignoriert sie). Rein, damit sie testbar ist.
+fn merge_extensions(t: &str) -> String {
+    let mut out: Vec<String> = vec![];
+    let mut placed = false;
+    let mut in_add = false;
+    for l in t.lines() {
+        let t0 = l.trim_end();
+        if !placed && t0.starts_with('[') && t0.ends_with(']') {
+            in_add = t0 == "[AdditionalOptions]";
+            if in_add { out.push(l.to_string()); continue; }
+        }
+        if !placed && in_add && l.trim_start().starts_with("extensions") {
+            let cur = l.split_once('=').map(|x| x.1.trim()).unwrap_or("");
+            let v = if cur.is_empty() { "beosound-queue.js".to_string() } else { format!("{cur}, beosound-queue.js") };
+            out.push(format!("extensions            = {v}"));
+            placed = true;
+            continue;
+        }
+        if !placed && in_add && t0.is_empty() {
+            out.push("extensions            = beosound-queue.js".to_string());
+            placed = true;
+        }
+        out.push(l.to_string());
+    }
+    if !placed {
+        if let Some(i) = out.iter().position(|l| l == "[AdditionalOptions]") { out.insert(i + 1, "extensions            = beosound-queue.js".into()); } else { out.push("extensions = beosound-queue.js".into()); }
+    }
+    out.join("\n")
+}
+
 /// Richtet die Spicetify-Bruecke fuer normale User ein: Extension aus dem Installationsordner
 /// nach Spicetify kopieren, Extensions-Liste patchen, apply ausfuehren; fehlt Spicetify selbst,
 /// startet der offizielle Installer. Rueckgabe als Status-Schluessel fuer Toasts.
-pub fn spicetify_setup(exe_dir: &std::path::Path) -> &'static str {
+/// force = true bei User-Toggle; false beim Start: dann genuegt es, wenn schon alles registriert ist.
+pub fn spicetify_setup(exe_dir: &std::path::Path, force: bool) -> &'static str {
     let app = match std::env::var_os("APPDATA") { Some(a) => std::path::PathBuf::from(a), None => return "n/a" };
     let root = app.join("spicetify");
     let ext_dir = root.join("Extensions");
@@ -90,20 +130,13 @@ pub fn spicetify_setup(exe_dir: &std::path::Path) -> &'static str {
         return "installing";
     }
     std::fs::create_dir_all(&ext_dir).ok();
+    let ini = root.join("config-xpui.ini");
+    let has = std::fs::read_to_string(&ini).map(|t| t.lines().any(|l| l.trim_start().starts_with("extensions") && l.contains("beosound-queue.js"))).unwrap_or(false);
+    if has && ext_dir.join("beosound-queue.js").exists() && !force { return "ok"; }
     let src = exe_dir.join("spicetify").join("beosound-queue.js");
     if src.exists() { let _ = std::fs::copy(&src, ext_dir.join("beosound-queue.js")); }
-    let ini = root.join("config-xpui.ini");
     if let Ok(t) = std::fs::read_to_string(&ini) {
-        let has = t.lines().any(|l| l.trim_start().starts_with("extensions") && l.contains("beosound-queue.js"));
-        if !has {
-            let mut out: Vec<String> = vec![];
-            let mut placed = false;
-            for l in t.lines() {
-                if l.trim_start().starts_with("extensions") && !placed { out.push("extensions = beosound-queue.js".into()); placed = true; } else { out.push(l.to_string()); }
-            }
-            if !placed { out.push("extensions = beosound-queue.js".into()); }
-            let _ = std::fs::write(&ini, out.join("\n"));
-        }
+        if !has { let _ = std::fs::write(&ini, merge_extensions(&t)); }
     }
     if cli.exists() { let _ = std::process::Command::new(&cli).arg("apply").spawn(); }
     "ok"
@@ -216,3 +249,24 @@ pub fn describe() -> String { unsafe {
 pub fn watch_crashes() { use windows::Win32::System::Diagnostics::Debug::*; use windows::Win32::System::LibraryLoader::*;
     unsafe extern "system" fn dying(p: *const EXCEPTION_POINTERS) -> i32 { unsafe { if let Some(r) = p.as_ref().and_then(|p| p.ExceptionRecord.as_ref()) { let mut m = HMODULE::default(); let mut name = String::from("?"); let mut off = r.ExceptionAddress as usize; if GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, PCWSTR(r.ExceptionAddress as *const u16), &mut m).is_ok() { let mut b = [0u16; 260]; let n = GetModuleFileNameW(Some(m), &mut b); name = String::from_utf16_lossy(&b[..n as usize]).rsplit('\\').next().unwrap_or("?").into(); off -= m.0 as usize; } log(&format!("ABSTURZ {:#x} in {name}+{off:#x}, Thread {}", r.ExceptionCode.0, GetCurrentThreadId())); } } 0 }
     unsafe { SetUnhandledExceptionFilter(Some(dying)); } }
+
+#[cfg(test)]
+mod tests {
+    use super::merge_extensions;
+    #[test] fn vorhandene_extensions_bleiben() {
+        let t = "[AdditionalOptions]\nfoo = 1\nextensions            = marketplace.js\n[Patch]\n";
+        let o = merge_extensions(t);
+        assert!(o.contains("extensions            = marketplace.js, beosound-queue.js"), "{o}");
+        assert!(o.lines().position(|l| l == "[Patch]").unwrap() > o.lines().position(|l| l.contains("beosound-queue.js")).unwrap());
+    }
+    #[test] fn leere_zeile_wird_ergaenzt() {
+        let t = "[AdditionalOptions]\nfoo = 1\n\n[Patch]\n";
+        let o = merge_extensions(t);
+        let i = o.lines().position(|l| l == "extensions            = beosound-queue.js").expect("zeile fehlt");
+        assert!(i < o.lines().position(|l| l == "[Patch]").unwrap());
+    }
+    #[test] fn ohne_abschnitt_angebotene_loesung() {
+        let o = merge_extensions("foo = 1\n");
+        assert!(o.ends_with("extensions = beosound-queue.js"), "{o}");
+    }
+}

@@ -11,7 +11,8 @@
   ],
   "entry": "index.html",
   "audio": true,
-  "mediaTile": "nowplaying",
+  "mediaTile": true,
+  "audio": true,
   "properties": {
     "fontSize": {
       "type": "slider",
