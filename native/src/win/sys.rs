@@ -2,6 +2,7 @@
 use super::wide;
 use crate::support::error as log;
 use serde_json::{Value, json};
+use std::io::{Read, Write};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use windows::Win32::Foundation::*;
 use windows::Win32::Media::Audio::*;
@@ -31,6 +32,46 @@ pub fn http(url: &str, max: usize, follow: bool) -> Result<(i32, Vec<u8>), Strin
     Ok((code as i32, out))
 } }
 pub fn json_get(url: &str) -> Result<Value, String> { let (c, b) = http(url, 4 << 20, true)?; if c != 200 { return Err(format!("HTTP {c}")); } serde_json::from_slice(&b).map_err(|e| e.to_string()) }
+
+// ------------------------------------------------------------------ Spotify-Warteschlange (Loopback)
+/// Kleiner Loopback-Server: die Spicetify-Extension postet die Warteschlange als JSON
+/// (der neue Spotify-Client hat kein Node, also kann sie nichts selbst schreiben),
+/// wir legen sie als queue.json in den BeoSound-Ordner; das Wallpaper liest sie per fetch.
+pub fn queue_server(builtin: std::path::PathBuf) {
+    std::thread::spawn(move || {
+        let l = match std::net::TcpListener::bind(("127.0.0.1", 32123)) { Ok(l) => l, Err(_) => return };
+        for stream in l.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            let mut buf: Vec<u8> = vec![];
+            let mut tmp = [0u8; 2048];
+            let head_end = loop {
+                let n = match s.read(&mut tmp) { Ok(0) => break usize::MAX, Ok(n) => n, Err(_) => break usize::MAX };
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") { break p + 4; }
+                if buf.len() > 65536 { break usize::MAX; }
+            };
+            if head_end == usize::MAX { continue; }
+            let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+            let mut lines = head.lines();
+            let req = lines.next().unwrap_or("").to_string();
+            let len = lines.find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+            while buf.len() < head_end + len {
+                let n = match s.read(&mut tmp) { Ok(0) => break, Ok(n) => n, Err(_) => break };
+                buf.extend_from_slice(&tmp[..n]);
+            }
+            let cors = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\n";
+            if req.starts_with("OPTIONS") { let _ = s.write_all(format!("HTTP/1.1 204 No Content\r\n{cors}Content-Length: 0\r\n\r\n").as_bytes()); continue; }
+            if req.starts_with("POST") && req.contains("/beosound-queue") {
+                let body = &buf[head_end..head_end + len.min(buf.len().saturating_sub(head_end))];
+                let dir = builtin.join("beosound");
+                if std::fs::create_dir_all(&dir).is_ok() { let _ = std::fs::write(dir.join("queue.json"), body); }
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\n{cors}Content-Length: 2\r\n\r\nok").as_bytes());
+            } else { let _ = s.write_all(format!("HTTP/1.1 404 Not Found\r\n{cors}Content-Length: 0\r\n\r\n").as_bytes()); }
+            let _ = s.flush();
+        }
+    });
+}
 pub fn has_proxy() -> bool { unsafe { let mut c = WINHTTP_CURRENT_USER_IE_PROXY_CONFIG::default(); if WinHttpGetIEProxyConfigForCurrentUser(&mut c).is_err() { return false; } let y = !c.lpszProxy.is_null() || !c.lpszAutoConfigUrl.is_null(); for p in [c.lpszProxy, c.lpszProxyBypass, c.lpszAutoConfigUrl] { if !p.is_null() { let _ = GlobalFree(Some(HGLOBAL(p.0 as *mut _))); } } y } }
 
 // ------------------------------------------------------------------ Ton: 48 Frequenzbänder von dem, was gerade läuft

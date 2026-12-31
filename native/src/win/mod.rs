@@ -135,6 +135,7 @@ pub fn run() { unsafe {
 impl App {
     fn start(&mut self) {
         match engine::egl() { Ok(e) => log(&format!("ascii live {} | {}", env!("CARGO_PKG_VERSION"), e.info)), Err(e) => { error(&e); message(&(t("noGraphics") + &e), MB_ICONERROR); } }
+        sys::queue_server(self.dirs.builtin.clone());
         for l in self.facts().lines() { log(l); }
         if !self.test { saver::refresh(); } self.tray(NIM_ADD); self.apply_hotkeys(false); self.timer(T::Watch, 1000); self.timer(T::Minute, 20000);
         let p = self.s.get("playlist").clone(); if p["enabled"] == true && p["interval"].as_i64().unwrap_or(0) <= 0 && self.items().len() > 1 { self.step(1, true); }
