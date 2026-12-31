@@ -195,14 +195,7 @@
       if (j && Array.isArray(j.queue) && j.updated) {
         queue.data = { at: +j.updated || Date.now(), list: j.queue.filter((t) => t && t.title).slice(0, 24) };
         const sig = queue.data.list.map((t) => (t.artist || "") + "|" + (t.album || t.title)).join(",");
-        if (sig !== queue.sig) {
-          const first = queue.sig === undefined;
-          queue.sig = sig;
-          if (!first) {
-            if (cur && lastMedia && mech.ph < 0 && !discs.some((dd) => dd && dd.akey === cur.akey)) handleMedia(lastMedia, lastDemo, true);
-            reconcile();
-          }
-        }
+        if (sig !== queue.sig) { const first = queue.sig === undefined; queue.sig = sig; if (!first && mech.ph < 0) fillBelow(5); }
       } else queue.data = null;
     } catch (e) { queue.data = null; }
   }
@@ -241,34 +234,6 @@
     return pend;
   }
   function startMech(pend) { mech.ph = 0; mech.t = 0; mech.pend = pend; mech.committed = false; startArm(M.park); camFull(); }
-  function reconcile() {                    // Magazin aktuell halten: laufendes Album + nächste Queue-Alben
-    if (mech.ph >= 0 || !queueFresh()) return;
-    if (!cur) { fillBelow(5); return; }
-    const used = {}; used[cur.akey] = 1;
-    const q = [];
-    for (const t of queue.data.list) { const k = (t.artist || "") + "|" + (t.album || t.title); if (!used[k]) { used[k] = 1; q.push(makeDisc(t.title, t.artist, t.album, t.art, false)); } }
-    const has = discs.some((d) => d && d.akey === cur.akey);
-    const free = discs.filter((d) => !d).length;
-    const neu = q.some((x) => !discs.some((d) => d && d.akey === x.akey));
-    const stale = discs.some((d) => d && d.akey !== cur.akey && !q.some((x) => x.akey === d.akey));
-    if (!has || (free === 0 && (neu || stale))) {    // Platte fehlt oder Maschine voll: kompletter Wechsel
-      const pd = makeDisc(cur.title, cur.artist, cur.album, (lastMedia && lastMedia.art) || null, false);
-      armSlot = 0;
-      startMech(buildMagazine(pd));
-      return;
-    }
-    let qi = 0;                              // freie Plätze: unter dem Arm abwärts, dann oben
-    const order = [];
-    for (let i = armSlot + 1; i < 6; i++) order.push(i);
-    for (let i = 0; i < armSlot; i++) order.push(i);
-    for (const i of order) {
-      if (discs[i] && (discs[i].akey === cur.akey || q.some((x) => x.akey === discs[i].akey))) continue;
-      while (qi < q.length && discs.some((d) => d && d.akey === q[qi].akey)) qi++;
-      if (qi >= q.length) break;
-      putDisc(i, q[qi], discs[i]);
-      qi++;
-    }
-  }
 
   // ---- Zeichen setzen (Echtfarben: jede Zelle hat eigenes RGB in s.rgba)
   let CS = null, SX = 1, SY = 1, CXM = 0, CYM = 0;   // Kamera: Zellen je Einheit, Ursprung
@@ -580,28 +545,34 @@
     }
   }
 
-  // ---- Führung und Lesearm (wie das Original: Schlitten rechts hinter dem Glas, horizontaler
-  // Balken ruht auf der spielenden CD, eingefahren oben am Parkplatz, Lesepunkt leuchtet)
+  // ---- Lesewagen (wie das Original): breite gebürstete Aluminium-Platte auf der Führung,
+  // die laufende CD liegt in der runden Öffnung, warmes Licht ringt sie rechts aus,
+  // roter Laserpunkt links. Der Wagen fährt mit dem Arm hoch und runter.
   function drawArm(s, t) {
-    const ay = arm.y, rx = M.railX;
-    const railC = round(wcx(rx));
-    const ya0 = max(0, floor(wcy(M.park - 2))), ya1 = min(s.rows - 1, ceil(wcy(M.GY1 - 2)));
-    for (let y = ya0; y <= ya1; y++) if (cellH(y) > M.park - 2 && cellH(y) < M.GY1 - 2) { put(s, railC, y, 124, ALU_LO, 0.5); put(s, railC + 1, y, 124, ALU_DK, 0.3); }
-    put(s, railC, round(wcy(M.park - 2)), 43, ALU_MID, 0.7);
-    put(s, railC, round(wcy(M.GY1 - 2)), 43, ALU_MID, 0.7);
-    const moving = arm.t < 1;
-    const pulse = 0.5 + 0.5 * sin(t * 5.1);
-    const scanning = cur && cur.playing && arm.t >= 1 && mech.ph < 0;
-    const cy = round(wcy(ay));
-    for (let y = cy - 1; y <= cy + 1; y++) { put(s, railC - 1, y, 91, ALU_HI, 1); put(s, railC, y, 35, ALU_HI, 1); put(s, railC + 1, y, 93, ALU_HI, 1); }
-    const onDisc = !!cur && arm.t >= 1 && mech.ph < 0;
-    const reach = onDisc ? M.discX + M.r * 0.62 : rx - 9;      // ausgefahren auf die CD, sonst eingefahren
-    const hx = round(wcx(reach));
-    for (let x = round(wcx(rx - 1.5)); x <= hx; x++) { put(s, x, cy - 1, 61, moving ? ALU_HI : ALU_MID, moving ? 1 : 0.95); put(s, x, cy, 61, ALU_HI, 1); }
-    put(s, hx, cy - 1, 40, ALU_DK, 1);
-    put(s, hx, cy, 42, ACC, scanning ? 0.65 + 0.35 * pulse : 0.6);
-    put(s, hx + 1, cy, 41, ALU_DK, 0.9);
-    if (scanning) putW(s, reach - 1.2, ay + 1.3, 46, ACC, 0.14 + 0.26 * pulse);
+    const cyw = arm.y;
+    const px0 = M.discX - M.r - 7, px1 = M.discX + M.r + 4;
+    const py0 = cyw - 28, py1 = cyw + 28;
+    const ap = M.r + 1.3;
+    const x0 = max(0, floor(wcx(px0))), x1 = min(s.cols - 1, ceil(wcx(px1)));
+    const y0 = max(0, floor(wcy(py0))), y1 = min(s.rows - 1, ceil(wcy(py1)));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const wx = cellW(x), wy = cellH(y);
+        if (hypot(wx - M.discX, wy - cyw) < ap) continue;      // runde Öffnung: CD zeigt durch
+        const cr = 5, cxr = min(wx - px0, px1 - wx), cyr = min(wy - py0, py1 - wy);
+        if (cxr < cr && cyr < cr && hypot(cr - cxr, cr - cyr) > cr) continue;   // abgerundet
+        const u = (wx - px0) / (px1 - px0);
+        const l = max(0, min(1, 0.28 + 0.52 * u + 0.07 * sin(wy * 2.1)));
+        put(s, x, y, metalCh(l), [ALU_MID[0] * (0.55 + 0.6 * u), ALU_MID[1] * (0.55 + 0.6 * u), ALU_MID[2] * (0.55 + 0.6 * u)], 0.88);
+      }
+    }
+    const pulse = 0.5 + 0.5 * sin(t * 2.3);
+    for (let a = 0; a < 72; a++) {                             // warmer Lichtring, rechts am stärksten
+      const ang = a / 72 * 2 * PI;
+      const side = 0.3 + 0.7 * max(0, cos(ang - 0.3));
+      putW(s, M.discX + cos(ang) * (M.r + 1.2), cyw + sin(ang) * (M.r + 1.2), 43, ACC, side * (0.45 + 0.2 * pulse));
+    }
+    put(s, round(wcx(px0 + 3.5)), round(wcy(cyw - 2)), 46, [255, 60, 50], 0.9);   // Laserpunkt
   }
 
   // ---- Anzeige unten im Bild (bildschirmfest, bleibt beim Zoomen lesbar)

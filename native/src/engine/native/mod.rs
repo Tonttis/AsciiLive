@@ -35,6 +35,14 @@ impl Grid {
 /// Geordnet von leer bis dicht; der Index ist die Dichte des Glyphen für eine Helligkeitsstufe.
 pub const GLYPH_RAMP: &str = " .:-=+*#%@";
 
+/// Atlas-Zeichenbestand: Rampe plus alle 256 Braille-Muster (Index 10 + Punktbits),
+/// die der Video-Pfad als 2x4-Punkte-Halbton nutzt.
+pub fn atlas_chars() -> Vec<char> {
+    let mut v: Vec<char> = GLYPH_RAMP.chars().collect();
+    v.extend((0u32..256).map(|b| char::from_u32(0x2800 + b).unwrap_or(' ')));
+    v
+}
+
 /// Bildest Helligkeit 0..255 auf einen Index der Glyphen-Rampe (monoton).
 pub fn glyph_for_luminance(l: u8) -> u16 {
     let n = GLYPH_RAMP.len();
