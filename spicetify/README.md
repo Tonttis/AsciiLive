@@ -28,5 +28,5 @@ Deaktivieren: `spicetify config extensions` leeren (bzw. `spicetify config exten
 }
 ```
 
-`art` sind rohe RGB-Bytes von 24x24 in Base64 (gleiche Form wie die Medienabdeckung der App).
-`queue` enthält höchstens sechs Einträge, in der Reihenfolge von Spotify.
+`art` sind rohe RGB-Bytes von 64x64 in Base64 (die App-Medienabdeckung nutzt 24x24; hier feiner
+für detaljierte CD-Kunst). `queue` enthält höchstens sechs Einträge, in der Reihenfolge von Spotify.

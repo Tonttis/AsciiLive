@@ -16,21 +16,24 @@
     }
     return o;
   };
-  // Cover als rohe 24x24-RGB-Werte, wie die Medienabdeckung der App
+  // Cover als rohe 64x64-RGB-Werte, wie die Medienabdeckung der App (hier feiner)
   async function art(url) {
     if (!url) return null;
+    // der Client liefert "spotify:image:<hash>"; die oeffentliche CDN-Form ist i.scdn.co
+    let u = url;
+    if (u.startsWith("spotify:image:")) u = "https://i.scdn.co/image/" + u.slice("spotify:image:".length);
     try {
-      const r = await fetch(url);
+      const r = await fetch(u);
       if (!r.ok) return null;
       const img = await createImageBitmap(await r.blob());
       const c = document.createElement("canvas");
-      c.width = 24;
-      c.height = 24;
+      c.width = 64;
+      c.height = 64;
       const g = c.getContext("2d");
-      g.drawImage(img, 0, 0, 24, 24);
-      const d = g.getImageData(0, 0, 24, 24).data;
-      const rgb = new Uint8Array(24 * 24 * 3);
-      for (let i = 0; i < 24 * 24; i++) {
+      g.drawImage(img, 0, 0, 64, 64);
+      const d = g.getImageData(0, 0, 64, 64).data;
+      const rgb = new Uint8Array(64 * 64 * 3);
+      for (let i = 0; i < 64 * 64; i++) {
         rgb[i * 3] = d[i * 4];
         rgb[i * 3 + 1] = d[i * 4 + 1];
         rgb[i * 3 + 2] = d[i * 4 + 2];
