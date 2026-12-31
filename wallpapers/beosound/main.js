@@ -23,12 +23,12 @@
   const hash = (x, y) => { const v = sin(x * 12.9898 + y * 78.233) * 43758.5453; return v - floor(v); };
 
   // ---- Welt (Längeneinheiten, Hochformat): der Turm steht fest, die Kamera fährt
-  const W0 = 64, H0 = 192;
+  const W0 = 110, H0 = 200;
   const M = {
-    LX: 8, RX: 56, TY: 6, BY: 182,          // Gehäuse
-    GX0: 11, GX1: 45, GY0: 20, GY1: 170,    // Glasfront
-    discX: 26, r: 11.5, pitch: 25, top: 32, // Scheiben (i von oben: y = top + pitch*i)
-    railX: 51, park: 24,                    // Führung und Arm-Parkposition
+    LX: 13, RX: 97, TY: 3, BY: 197,          // Gehäuse (dominiert die Höhe, Breite ~ 1:2,3)
+    GX0: 19, GX1: 66, GY0: 17, GY1: 183,     // Glasfront
+    discX: 42, r: 13.5, pitch: 26.5, top: 34.5, // Scheiben (i von oben: y = top + pitch*i)
+    railX: 78, park: 22,                     // Führung und Arm-Parkposition
   };
   const discY = (i) => M.top + M.pitch * i;
 
@@ -122,8 +122,8 @@
 
   // ---- Kamera, Arm, Mechanik
   const cam = { z: 1, x: W0 / 2, y: H0 / 2, tz: 1, tx: W0 / 2, ty: H0 / 2 };
-  const camFull = () => { cam.tz = 1; cam.tx = W0 / 2; cam.ty = H0 / 2; };
-  const camDisc = (i) => { cam.tz = 2.6; cam.tx = M.discX + 2; cam.ty = discY(i); };
+  const camFull = () => { cam.tz = 0.92; cam.tx = W0 / 2; cam.ty = H0 / 2; };
+  const camDisc = (i) => { cam.tz = 2; cam.tx = M.discX + 2; cam.ty = discY(i); };
   const arm = { y: M.park, from: 0, to: 0, t: 1, dur: 1 };
   function startArm(to) {
     arm.from = arm.y; arm.to = to; arm.t = 0;
@@ -421,7 +421,7 @@
         }
       }
     }
-    if (cam.z < 1.4) txt(s, round(wcx(W0 / 2) - 6.5), round(wcy(M.TY + 6)), "BeoSound 9000", ALU_DK, 0.55);
+    if (cam.z < 1.4) txt(s, round(wcx((M.LX + M.RX) / 2) - 6.5), round(wcy(M.TY + 5.5)), "BeoSound 9000", ALU_DK, 0.55);
   }
 
   // ---- Glasfront (lässt sich für den Magazinwechsel absenken)
@@ -452,26 +452,64 @@
     }
   }
 
-  // ---- Raum: warmes Ambientlicht hinter dem Gerät und Lichtpool am Boden
+  // ---- Raum: warmes Ambientlicht, Lichtpool und Spiegelung am Boden
   function drawRoom(s) {
-    const cx = wcx((M.LX + M.RX) / 2), cy = wcy((M.TY + M.BY) / 2 + 26);
-    const rx = s.cols * 0.46, ry = s.rows * 0.66;
-    const x0 = max(0, floor(cx - rx)), x1 = min(s.cols - 1, ceil(cx + rx));
-    const y0 = max(0, floor(cy - ry)), y1 = min(s.rows - 1, ceil(cy + ry));
-    const floorY = wcy(M.BY), fr = s.rows * 0.14;
+    const mcxw = (M.LX + M.RX) / 2;
+    const glowY = (M.TY + M.BY) / 2 + 14;
+    const rxu = 78, ryu = 122;                     // Reichweite in Welt-Einheiten
+    const cx = wcx(mcxw), cy = wcy(glowY);
+    const x0 = max(0, floor(cx - rxu * SX)), x1 = min(s.cols - 1, ceil(cx + rxu * SX));
+    const y0 = max(0, floor(cy - ryu * SY)), y1 = min(s.rows - 1, ceil(cy + ryu * SY));
+    const warm = [ACC[0] * 0.5 + 74, ACC[1] * 0.4 + 52, ACC[2] * 0.32 + 32];
     for (let y = y0; y <= y1; y++) {
+      const wy = cellH(y);
       for (let x = x0; x <= x1; x++) {
-        const dx = (x - cx) / rx, dy = (y - cy) / ry;
-        let g = exp(-(dx * dx + dy * dy) * 2.4);
-        if (y > floorY && y < floorY + fr * 1.6) {      // Licht am Boden
-          const fx = (x - cx) / (s.cols * 0.3), fy = (y - floorY) / fr;
-          g = max(g, exp(-(fx * fx + fy * fy) * 1.6) * 0.75);
+        const wx = cellW(x);
+        const dx = (wx - mcxw) / rxu, dy = (wy - glowY) / ryu;
+        let g = exp(-(dx * dx + dy * dy) * 1.1);
+        if (wy > M.BY) {                           // Lichtpool auf dem Boden
+          const fx = (wx - mcxw) / 64, fy = (wy - M.BY) / 40;
+          g = max(g, exp(-(fx * fx + fy * fy) * 0.9));
         }
-        const a = g * 0.085;
-        if (a < 0.012) continue;
-        if (hash(x, y) > 0.4) continue;                 // körniges, ruhiges Licht
-        const i = y * s.cols + x;
-        if (s.chars[i] === 32) put(s, x, y, 46, [ACC[0] * 0.9 + 30, ACC[1] * 0.8 + 22, ACC[2] * 0.7 + 18], a);
+        const a = g * 0.34;
+        if (a < 0.02 || hash(x, y) > 0.8) continue;
+        const ch = a > 0.2 ? 61 : a > 0.1 ? 45 : a > 0.05 ? 58 : 46;
+        put(s, x, y, ch, warm, a);
+      }
+    }
+    // Bodenlinie
+    const fy2 = wcy(M.BY + 1.6);
+    if (fy2 >= 0 && fy2 < s.rows) {
+      const xa = max(0, floor(wcx(mcxw - 40))), xb = min(s.cols - 1, ceil(wcx(mcxw + 40)));
+      for (let x = xa; x <= xb; x++) if (hash(x, 3) < 0.85) put(s, x, round(fy2), 45, warm, 0.14);
+    }
+  }
+
+  // ---- Spiegelung des Geräts im Boden (weich gekippt, warm abgedunkelt)
+  function drawReflection(s) {
+    const base = wcy(M.BY + 1.6);
+    if (base < 0 || base > s.rows - 2) return;
+    const rows = min(30, s.rows - 1 - base);
+    const wob = performance.now() * 0.0005;
+    for (let dy = 1; dy <= rows; dy++) {
+      const y = floor(base) + dy;
+      const wy = cellH(y);
+      const sy = round(wcy(2 * (M.BY + 1.6) - wy));
+      if (sy < 0 || sy >= s.rows) break;
+      const fade = 0.28 * (1 - dy / (rows + 2));
+      const off = round(sin(wy * 0.8 + wob) * (0.5 + dy * 0.08));
+      for (let x = 0; x < s.cols; x++) {
+        const sx2 = x + off;
+        if (sx2 < 0 || sx2 >= s.cols) continue;
+        const si = sy * s.cols + sx2, di = y * s.cols + x;
+        if (s.chars[si] === 32 || s.chars[di] !== 32) continue;
+        const a = s.alpha[si] * fade;
+        if (a < 0.02) continue;
+        s.chars[di] = s.chars[si];
+        s.rgba[di * 4] = s.rgba[si * 4] * 0.72 + ACC[0] * 0.14;
+        s.rgba[di * 4 + 1] = s.rgba[si * 4 + 1] * 0.66 + ACC[1] * 0.12;
+        s.rgba[di * 4 + 2] = s.rgba[si * 4 + 2] * 0.58 + ACC[2] * 0.1;
+        s.alpha[di] = a;
       }
     }
   }
@@ -574,64 +612,86 @@
   }
 
   // ---- Seitenflächen im herangezoomten Zustand (vertikale Spalten, oben nach unten):
-  // links Plattensymbol, Titel, Interpret, Album und die kommenden Titel aus der Warteschlange;
-  // rechts Zustand, Zeit, senkrechter Fortschrittsbalken und der Equalizer.
+  // links Mini-Cover, Titel (groß), Interpret, Album und die kommenden Titel;
+  // rechts Zustand, Zeit (groß), senkrechter Fortschrittsbalken und der Equalizer.
   // Erscheinen weich mit dem Zoom und verschwinden mit der Totale.
+  // 3x5-Zeichensatz für die großen Zeilen (Titel, Zeit): 3 Bit je Zeile, MSB links
+  const FONT3 = {
+    A: [7, 5, 7, 5, 5], B: [6, 5, 6, 5, 6], C: [7, 4, 4, 4, 7], D: [6, 5, 5, 5, 6], E: [7, 4, 6, 4, 7],
+    F: [7, 4, 6, 4, 4], G: [7, 4, 5, 5, 7], H: [5, 5, 7, 5, 5], I: [7, 2, 2, 2, 7], J: [1, 1, 1, 5, 7],
+    K: [5, 5, 6, 5, 5], L: [4, 4, 4, 4, 7], M: [5, 7, 5, 5, 5], N: [6, 5, 5, 5, 5], O: [7, 5, 5, 5, 7],
+    P: [7, 5, 7, 4, 4], Q: [7, 5, 5, 7, 1], R: [7, 5, 6, 5, 5], S: [7, 4, 7, 1, 7], T: [7, 2, 2, 2, 2],
+    U: [5, 5, 5, 5, 7], V: [5, 5, 5, 5, 2], W: [5, 5, 7, 7, 5], X: [5, 5, 2, 5, 5], Y: [5, 5, 2, 2, 2],
+    Z: [7, 1, 2, 4, 7], "0": [7, 5, 5, 5, 7], "1": [2, 6, 2, 2, 7], "2": [7, 1, 7, 4, 7], "3": [7, 1, 7, 1, 7],
+    "4": [5, 5, 7, 1, 1], "5": [7, 4, 7, 1, 7], "6": [7, 4, 7, 5, 7], "7": [7, 1, 2, 2, 2], "8": [7, 5, 7, 5, 7],
+    "9": [7, 5, 7, 1, 7], ":": [0, 2, 0, 2, 0], "/": [1, 1, 2, 4, 4], "-": [0, 0, 7, 0, 0], ".": [0, 0, 0, 0, 2],
+    ",": [0, 0, 0, 2, 4], "'": [2, 2, 0, 0, 0], "&": [6, 5, 6, 5, 7], "!": [2, 2, 2, 0, 2], "?": [7, 1, 3, 0, 2],
+    "(": [1, 2, 2, 2, 1], ")": [4, 2, 2, 2, 4], "+": [0, 2, 7, 2, 0], ">": [4, 2, 1, 2, 4], " ": [0, 0, 0, 0, 0],
+  };
+  function drawBig(s, x, y, str, c, a) {          // 3x5: 4 Spalten je Zeichen (3 + Abstand)
+    let px = x;
+    for (const ch0 of String(str).toUpperCase()) {
+      const g = FONT3[ch0];
+      if (g) for (let ry = 0; ry < 5; ry++) for (let rx = 0; rx < 3; rx++) if (g[ry] >> (2 - rx) & 1) put(s, px + rx, y + ry, 35, c, a);
+      px += 4;
+    }
+    return px - x - 1;
+  }
   function drawPanels(s, t) {
-    const k = clamp01((cam.z - 1.55) / 0.95);
+    const k = clamp01((cam.z - 1.35) / 0.55);
     if (k < 0.04 || !cur || s.cols < 110) return;
-    const C = s.cols, R = s.rows, y0 = round(R * 0.16), A = s.cw / s.ch;
+    const C = s.cols, R = s.rows, y0 = round(R * 0.13), A = s.cw / s.ch;
     const pos = cur.playing ? min(cur.dur, cur.pos + (performance.now() - cur.at) / 1000) : cur.pos;
     // ---------- linke Spalte
-    const lx = 5;
+    const lx = 4;
     const dd = discs[armSlot], ad = dd ? decodeArt(dd.art) : null;
     const mc = ad ? [min(255, ad.avg[0] * 1.2 + 34), min(255, ad.avg[1] * 1.2 + 26), min(255, ad.avg[2] * 1.2 + 20)] : ALU_MID;
-    const mcx = lx + 7, mcy = y0 + 5, mr = 4.6, rot = SLT[armSlot].rot;
+    const mcx = lx + 10, mcy = y0 + 7, mr = 6.4, rot = SLT[armSlot].rot;
     const x0 = max(0, floor(mcx - mr / A)), x1 = min(C - 1, ceil(mcx + mr / A));
     const yy0 = max(0, floor(mcy - mr)), yy1 = min(R - 1, ceil(mcy + mr));
     for (let y = yy0; y <= yy1; y++) for (let x = x0; x <= x1; x++) {
       const d = hypot((x - mcx) * A, y - mcy);
-      if (d > mr || d < 0.7) continue;               // runde Mini-CD mit Spindel
+      if (d > mr || d < 1) continue;               // runde Mini-CD mit Spindel
       let ch, c, a;
-      if (d < 1.7) { ch = 43; c = mc; a = 0.9; }
+      if (d < 2.4) { ch = 43; c = mc; a = 0.9; }
       else if (d < mr * 0.82) {
         const g = 0.7 + 0.3 * sin(d * 3.1 - rot * 2);
         ch = rampCh(0.3 + 0.35 * g); c = [mc[0] * g, mc[1] * g, mc[2] * g]; a = 0.8;
       } else { ch = 46; c = ALU_HI; a = 0.65; }
       put(s, x, y, ch, c, a * k);
     }
-    const tl = wrapTxt(cur.title, 22);
-    txt(s, lx, y0 + 12, tl[0], INK, 0.95 * k);
-    if (tl[1]) txt(s, lx, y0 + 13, tl[1], INK, 0.72 * k);
-    txt(s, lx, y0 + 15, cut(cur.artist, 24), DIM, 0.7 * k);
-    txt(s, lx, y0 + 16, cut(cur.album, 24), DIM, 0.45 * k);
+    const tw = min(11, floor((s.cols * 0.3) / 4));   // Titelbreite in Zeichen
+    const tl = wrapTxt(cur.title, tw);
+    let ty = y0 + 16;
+    for (const ln of tl) { drawBig(s, lx, ty, ln, INK, 0.95 * k); ty += 6; }
+    txt(s, lx, ty + 1, cut(cur.artist, 30), DIM, 0.7 * k);
+    txt(s, lx, ty + 2, cut(cur.album, 30), DIM, 0.45 * k);
     if (queueFresh()) {                               // kommende Titel von der Brücke
       const list = queue.data.list;
       for (let q = 0; q < 4 && q < list.length; q++) {
         const e = list[q];
-        txt(s, lx, y0 + 19 + q * 2, "-> " + cut(e.title, 20), DIM, (0.52 - q * 0.08) * k);
+        txt(s, lx, ty + 5 + q * 2, "-> " + cut(e.title, 24), DIM, (0.52 - q * 0.08) * k);
       }
     }
     // ---------- rechte Spalte
-    const xr = C - 6, f = cur.dur > 0 ? clamp01(pos / cur.dur) : 0, bh = 12;
-    put(s, xr - 1, y0, 62, ACC, 0.9 * k);             // ">" läuft
-    if (!cur.playing) put(s, xr, y0, 73, ACC, 0.9 * k);   // "II" pausiert
+    const xr = C - 5, f = cur.dur > 0 ? clamp01(pos / cur.dur) : 0, bh = 14;
+    drawBig(s, xr - 9, y0, cur.playing ? ">" : "II", ACC, 0.9 * k);
     const t1 = fmt(pos), t2 = fmt(cur.dur);
-    txt(s, xr - t1.length + 1, y0 + 2, t1, INK, 0.9 * k);
+    drawBig(s, xr - (t1.length * 4 - 1), y0 + 7, t1, INK, 0.9 * k);
     for (let j = 0; j < bh; j++) {                    // senkrechter Fortschritt, von unten voll
       const on = (bh - 1 - j) / bh <= f;
-      put(s, xr, y0 + 5 + j, on ? 35 : 46, on ? ACC : DIM, (on ? 0.8 : 0.18) * k);
+      put(s, xr, y0 + 15 + j, on ? 35 : 46, on ? ACC : DIM, (on ? 0.8 : 0.18) * k);
     }
-    txt(s, xr - t2.length - 1, y0 + 5 + bh + 1, "/ " + t2, DIM, 0.5 * k);
+    txt(s, xr - t2.length - 1, y0 + 15 + bh + 1, "/ " + t2, DIM, 0.5 * k);
     const b = AW.hasAudio() && cur.playing && AW.audio && AW.audio.length ? AW.audio : null;
-    const n = 10, ex0 = xr - (n - 1) * 2, base = y0 + 5 + bh + 6;
+    const n = 10, ex0 = xr - (n - 1) * 2, base = y0 + 15 + bh + 6;
     for (let i = 0; i < n; i++) {
       let v = 0;
       if (b) {
         const f2 = (i + 0.5) / n * (b.length - 1), q2 = floor(f2);
         v = clamp01(pow(b[q2] + (b[min(b.length - 1, q2 + 1)] - b[q2]) * (f2 - q2), 1.2) * 1.15);
       }
-      const h = round(v * 5), kk = min(1, 0.25 + v * 0.75);
+      const h = round(v * 6), kk = min(1, 0.25 + v * 0.75);
       const c = [lerp(DIM[0], ACC[0], kk), lerp(DIM[1], ACC[1], kk), lerp(DIM[2], ACC[2], kk)];
       for (let q3 = 0; q3 < h; q3++) put(s, ex0 + i * 2, base - q3, q3 === h - 1 ? 43 : 58, c, (0.3 + 0.5 * v) * k);
       if (!h && (i & 1) === 0) put(s, ex0 + i * 2, base, 46, DIM, 0.1 * k);
@@ -752,15 +812,16 @@
       drawGlow(s);
       // Magazin: auswerfen (alte Plätze nach links) und einlegen (neue von links)
       if (mech.ph === 1) {
-        for (let i = 0; i < 6; i++) { const dd = discs[i]; if (dd && dd.eject > 0) drawDisc(s, i, -ease(dd.eject) * 40, 1 - dd.eject * 0.85); }
+        for (let i = 0; i < 6; i++) { const dd = discs[i]; if (dd && dd.eject > 0) drawDisc(s, i, -ease(dd.eject) * 55, 1 - dd.eject * 0.85); }
       } else if (mech.ph === 2) {
-        for (let i = 0; i < 6; i++) { const dd = discs[i]; if (dd && dd.insert > 0) drawDisc(s, i, -40 + ease(dd.insert) * 40, dd.insert); }
+        for (let i = 0; i < 6; i++) { const dd = discs[i]; if (dd && dd.insert > 0) drawDisc(s, i, -55 + ease(dd.insert) * 55, dd.insert); }
       } else {
         for (let i = 0; i < 6; i++) drawDisc(s, i, 0, 1);
       }
       drawGlass(s);
       drawArm(s, t);
-      const panelK = clamp01((cam.z - 1.55) / 0.95);
+      drawReflection(s);
+      const panelK = clamp01((cam.z - 1.35) / 0.55);
       drawHud(s, panelK);
       drawPanels(s, t);
       // Leistungshüter: wird die Zeichnung teurer als das Bildbudget, grobere Zellen
