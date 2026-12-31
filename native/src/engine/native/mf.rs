@@ -12,7 +12,9 @@ pub fn decode_stream(path: &str, cols: u32, rows: u32) -> Result<Receiver<Frame>
     let (tx, rx) = std::sync::mpsc::sync_channel(2);
     let owned = path.to_string();
     std::thread::spawn(move || {
-        let _ = run(&owned, cols, rows, tx);
+        if let Err(e) = run(&owned, cols, rows, tx) {
+            eprintln!("mf: {e}");
+        }
     });
     Ok(rx)
 }
@@ -50,17 +52,78 @@ fn downsample(pixels: &[u8], stride: usize, w: u32, h: u32, cols: u32, rows: u32
     Frame { rgb, w: cols, h: rows }
 }
 
+fn yuv2rgb(y: u8, u: u8, v: u8) -> (u8, u8, u8) {
+    let yy = ((y as f32) - 16.0) / 219.0;
+    let uu = ((u as f32) - 128.0) / 224.0;
+    let vv = ((v as f32) - 128.0) / 224.0;
+    let r = (yy + 1.596 * vv).clamp(0.0, 1.0);
+    let g = (yy - 0.392 * uu - 0.813 * vv).clamp(0.0, 1.0);
+    let b = (yy + 2.017 * uu).clamp(0.0, 1.0);
+    ((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
+}
+
+/// NV12: Y-Plane (stride pro Zeile) plus interleaved UV; luminance comes directly from Y.
+fn nv12_downsample(p: &[u8], w: u32, h: u32, stride: usize, cols: u32, rows: u32) -> Frame {
+    let w = w as usize;
+    let h = h as usize;
+    let mut rgb = vec![0u8; cols as usize * rows as usize * 3];
+    let uv_base = stride * h;
+    for ry in 0..rows as usize {
+        for rx in 0..cols as usize {
+            let y0 = (ry * h) / rows as usize;
+            let y1 = (((ry + 1) * h) / rows as usize).max(y0 + 1);
+            let x0 = (rx * w) / cols as usize;
+            let x1 = (((rx + 1) * w) / cols as usize).max(x0 + 1);
+            let (mut y, mut n) = (0u32, 0u32);
+            for yy in y0..y1.min(h) {
+                for xx in x0..x1.min(w) {
+                    let i = yy * stride + xx;
+                    if i >= p.len() {
+                        continue;
+                    }
+                    y += p[i] as u32;
+                    n += 1;
+                }
+            }
+            let y = (y / n.max(1)) as u8;
+            let u0 = uv_base + (y0 / 2) * stride + (x0 / 2) * 2;
+            let v0 = u0 + 1;
+            let (u, v) = if u0 + 1 < p.len() {
+                (p[u0] as u8, p[v0] as u8)
+            } else {
+                (128, 128)
+            };
+            let (r, g, b) = yuv2rgb(y, u, v);
+            let c = ry * cols as usize + rx;
+            rgb[c * 3] = r;
+            rgb[c * 3 + 1] = g;
+            rgb[c * 3 + 2] = b;
+        }
+    }
+    Frame { rgb, w: cols, h: rows }
+}
+
 fn run(path: &str, cols: u32, rows: u32, tx: std::sync::mpsc::SyncSender<Frame>) -> Result<(), String> {
     unsafe {
         MFStartup(0x00020008, 0).map_err(|e| e.to_string())?;
         let url = format!("file:///{}", path.replace('\\', "/"));
-        let reader: IMFSourceReader = MFCreateSourceReaderFromURL(&windows::core::HSTRING::from(url), None)
+        let hs = windows::core::HSTRING::from(url.clone());
+        let reader: IMFSourceReader = MFCreateSourceReaderFromURL(&hs, None).map_err(|e| e.to_string())?;
+        // natives Format holen, Typ klonen und auf RGB32 umstellen, damit der Reader dekodiert
+        let mt = reader
+            .GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)
             .map_err(|e| e.to_string())?;
-        let mt = MFCreateMediaType().map_err(|e| e.to_string())?;
-        mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
-        mt.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).map_err(|e| e.to_string())?;
+        mt.GetGUID(&MF_MT_SUBTYPE).map_err(|e| e.to_string())?;
+        let size = mt.GetUINT64(&MF_MT_FRAME_SIZE).map_err(|e| e.to_string())?;
+        let fw = (size & 0xffff_ffff) as u32;
+        let fh = ((size >> 32) & 0xffff_ffff) as u32;
+        let out = MFCreateMediaType().map_err(|e| e.to_string())?;
+        out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
+        out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).map_err(|e| e.to_string())?;
+        out.SetUINT64(&MF_MT_FRAME_SIZE, size).map_err(|e| e.to_string())?;
+        out.SetUINT32(&MF_MT_DEFAULT_STRIDE, fw).map_err(|e| e.to_string())?;
         reader
-            .SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, None, &mt)
+            .SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, None, &out)
             .map_err(|e| e.to_string())?;
         loop {
             let mut actual = 0u32;
@@ -83,18 +146,15 @@ fn run(path: &str, cols: u32, rows: u32, tx: std::sync::mpsc::SyncSender<Frame>)
             let mut max = 0u32;
             let mut cur = 0u32;
             buf.Lock(&mut ptr, Some(&mut max), Some(&mut cur)).map_err(|e| e.to_string())?;
-            let h = rows;
-            let w = cols;
-            let stride = if cur as usize >= h as usize * w as usize * 4 {
-                w as usize * 4
-            } else {
-                (cur as usize / h as usize).max(w as usize * 4)
-            };
-            let f = downsample(std::slice::from_raw_parts(ptr, cur as usize), stride, w, h, cols, rows);
+            let pixels = std::slice::from_raw_parts(ptr, cur as usize);
+            // NV12-Buffer hat stride*h*3/2 Bytes; MF rundet den Stride auf (540 wird 544).
+            // Daraus ableiten, sonst laufen Y-Zeilen und UV-Ebene versetzt.
+            let stride = if fh > 0 { (cur as usize * 2) / (3 * fh as usize) } else { fw as usize };
+            let f = nv12_downsample(pixels, fw, fh, stride, cols, rows);
             buf.Unlock().map_err(|e| e.to_string())?;
             let _ = tx.send(f);
         }
-        MFShutdown();
+        let _ = MFShutdown();
         Ok(())
     }
 }

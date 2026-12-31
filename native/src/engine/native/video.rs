@@ -61,6 +61,9 @@ pub fn frame_to_grid(f: &Frame, grid: &mut Grid, cell: u32) {
             let g = (g / n) as u8;
             let b = (b / n) as u8;
             let lum = (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000;
+            // wie die eigene Engine (cells.js): Gamma gegen Dunkelempfindung plus Gain,
+            // sonst bleibt Mittelgrau auf spärlichen Zeichen und das Bild wirkt schwarz
+            let lum = (((lum as f32) / 255.0).powf(0.6) * 1.25 * 255.0).clamp(0.0, 255.0) as u32;
             let c = ry * cols + rx;
             grid.chars[c] = glyph_for_luminance(lum as u8);
             grid.rgba[c] = ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 255;

@@ -4,6 +4,7 @@ pub mod video;
 pub mod atlas;
 pub mod render;
 pub mod mf;
+pub mod wallpaper;
 
 /// Pro Zelle ein Glyphen-Index (in den kombinierten Zeichensatz) und ein premultipliziertes RGBA8-Farbwort.
 pub struct Grid {

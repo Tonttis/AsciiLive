@@ -80,7 +80,9 @@ impl Renderer {
             Place::Window(h, composed) => e.window(h as *mut c_void, composed)?,
             Place::Pbuffer(w, h) => e.offscreen(w.max(64), h.max(64))?,
         };
-        e.make_current(surf, ctx);
+        let mc = e.make_current(surf, ctx);
+        let mcerr = unsafe { (gl.GetError)() };
+        if !mc { return Err(format!("make_current {:x}", mcerr)); }
 
         let solid = std::env::var_os("AL_SOLID").is_some();
         let vs = shader(gl, VERTEX_SHADER, if solid { VERT_SOLID } else { VERT })?;
