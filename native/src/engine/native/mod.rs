@@ -2,6 +2,7 @@
 //! Die CPU füllt nur dieses Raster; der Renderer zeichnet alle Glyphen aus dem Atlas.
 pub mod video;
 pub mod atlas;
+pub mod render;
 
 /// Pro Zelle ein Glyphen-Index (in den kombinierten Zeichensatz) und ein premultipliziertes RGBA8-Farbwort.
 pub struct Grid {
