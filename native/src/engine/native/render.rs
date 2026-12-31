@@ -4,9 +4,9 @@ use super::atlas::Atlas;
 use super::Grid;
 use crate::engine::egl::{egl, Context, Egl, Surface};
 use crate::engine::gl::*;
-use std::ffi::c_void;
+use std::ffi::{CString, c_void};
 
-/// Pro Zelle zwei Woerter: [Farbe premultipliziert RGBA8, u0 der Atlas-Zelle als Float-Bits].
+/// Pro Zelle zwei Woerter: [Farbwort 0xRRGGBBAA premultipliziert, u0 der Atlas-Zelle als Float-Bits].
 pub fn instance_data(grid: &Grid, atlas: &Atlas) -> Vec<u32> {
     let mut out = Vec::with_capacity(grid.chars.len() * 2);
     for (i, &c) in grid.chars.iter().enumerate() {
@@ -17,9 +17,14 @@ pub fn instance_data(grid: &Grid, atlas: &Atlas) -> Vec<u32> {
     out
 }
 
-const VERT: &str = "#version 300 es\nprecision highp float;\nlayout(location=0) in vec2 corner;\nlayout(location=1) in vec2 inst;\nout vec4 vcol;\nout vec2 vuv;\nuniform float ucols;\nuniform vec2 ucell;\nuniform vec2 ures;\nuniform vec2 utex;\nvoid main(){\n uint cb = floatBitsToUint(inst.x);\n vcol = vec4(float(cb & 0xffu)/255.0, float((cb >> 8) & 0xffu)/255.0, float((cb >> 16) & 0xffu)/255.0, float((cb >> 24) & 0xffu)/255.0);\n vuv = vec2(inst.y + corner.x * utex.x, corner.y * utex.y);\n float fi = float(gl_InstanceIndex);\n vec2 px = vec2(mod(fi, ucols), floor(fi / ucols)) * ucell + corner * ucell;\n vec2 ndc = px / ures * 2.0 - 1.0;\n gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);\n}\n";
+const VERT: &str = "#version 300 es\nprecision highp float;\nlayout(location=0) in vec2 corner;\nlayout(location=1) in vec2 inst;\nout vec4 vcol;\nout vec2 vuv;\nuniform float ucols;\nuniform vec2 ucell;\nuniform vec2 ures;\nuniform vec2 utex;\nvoid main(){\n uint cb = floatBitsToUint(inst.x);\n vcol = vec4(float((cb >> 24) & 0xffu)/255.0, float((cb >> 16) & 0xffu)/255.0, float((cb >> 8) & 0xffu)/255.0, float(cb & 0xffu)/255.0);\n vuv = vec2(inst.y + corner.x * utex.x, corner.y * utex.y);\n float fi = float(gl_InstanceID);\n vec2 px = vec2(mod(fi, ucols), floor(fi / ucols)) * ucell + corner * ucell;\n vec2 ndc = px / ures * 2.0 - 1.0;\n gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);\n}\n";
 
 const FRAG: &str = "#version 300 es\nprecision mediump float;\nin vec4 vcol;\nin vec2 vuv;\nuniform sampler2D ut;\nout vec4 fc;\nvoid main(){ fc = texture(ut, vuv) * vcol; }\n";
+
+// Bisect-Hilfe: einfarbiges Vollbild, um Pipeline von Shader-Logik zu trennen.
+const VERT_SOLID: &str = "#version 300 es\nprecision highp float;\nlayout(location=0) in vec2 corner;\nlayout(location=1) in vec2 inst;\nvoid main(){\n vec2 ndc = corner * 2.0 - 1.0;\n gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);\n}\n";
+
+const FRAG_SOLID: &str = "#version 300 es\nprecision mediump float;\nout vec4 fc;\nvoid main(){ fc = vec4(1.0, 0.0, 0.0, 1.0); }\n";
 
 enum Place { Window(isize, bool), Pbuffer(i32, i32) }
 
@@ -37,6 +42,7 @@ pub struct Renderer {
     u_cell: i32,
     u_res: i32,
     u_tex: i32,
+    u_smp: i32,
     w: u32,
     h: u32,
     cell: u32,
@@ -51,7 +57,15 @@ fn shader(gl: &Gl, kind: u32, src: &str) -> Result<u32, String> {
     unsafe { (gl.ShaderSource)(s, 1, &sp, &len); (gl.CompileShader)(s) };
     let mut ok = 1i32;
     unsafe { (gl.GetShaderiv)(s, COMPILE_STATUS, &mut ok) };
-    if ok == 0 { Err("shader compile".into()) } else { Ok(s) }
+    if ok == 0 {
+        let mut buf = vec![0u8; 1024];
+        let mut l2 = 0i32;
+        unsafe { (gl.GetShaderInfoLog)(s, 1024, &mut l2, buf.as_mut_ptr() as *mut std::ffi::c_char) };
+        let n = l2.max(0) as usize;
+        Err(format!("shader compile: {}", String::from_utf8_lossy(&buf[..n])))
+    } else {
+        Ok(s)
+    }
 }
 
 impl Renderer {
@@ -64,12 +78,13 @@ impl Renderer {
         let ctx = e.context(None)?;
         let surf = match place {
             Place::Window(h, composed) => e.window(h as *mut c_void, composed)?,
-            Place::Pbuffer(w, h) => e.offscreen(w, h)?,
+            Place::Pbuffer(w, h) => e.offscreen(w.max(64), h.max(64))?,
         };
         e.make_current(surf, ctx);
 
-        let vs = shader(gl, VERTEX_SHADER, VERT)?;
-        let fs = shader(gl, FRAGMENT_SHADER, FRAG)?;
+        let solid = std::env::var_os("AL_SOLID").is_some();
+        let vs = shader(gl, VERTEX_SHADER, if solid { VERT_SOLID } else { VERT })?;
+        let fs = shader(gl, FRAGMENT_SHADER, if solid { FRAG_SOLID } else { FRAG })?;
         let prog = unsafe { (gl.CreateProgram)() };
         unsafe { (gl.AttachShader)(prog, vs); (gl.AttachShader)(prog, fs); (gl.LinkProgram)(prog) };
         let mut ok = 1i32;
@@ -102,10 +117,11 @@ impl Renderer {
             (gl.EnableVertexAttribArray)(1);
             (gl.VertexAttribDivisor)(1, 1);
         };
-        let u = |n: &str| unsafe { (gl.GetUniformLocation)(prog, n.as_ptr() as *const i8) };
+        // Namen muessen NUL-terminiert sein: rohe &str endet nicht mit 0, GL liest weiter und findet nichts (-1).
+        let u = |n: &str| { let n = CString::new(n).unwrap(); unsafe { (gl.GetUniformLocation)(prog, n.as_ptr()) } };
         Ok(Renderer {
             e, ctx, surf, place, tex, prog, quad, inst, vao,
-            u_cols: u("ucols"), u_cell: u("ucell"), u_res: u("ures"), u_tex: u("ut"),
+            u_cols: u("ucols"), u_cell: u("ucell"), u_res: u("ures"), u_tex: u("utex"), u_smp: u("ut"),
             w: 0, h: 0, cell: 0,
         })
     }
@@ -144,7 +160,7 @@ impl Renderer {
             (gl.Uniform2f)(self.u_cell, self.cell as f32, self.cell as f32);
             (gl.Uniform2f)(self.u_res, self.w as f32, self.h as f32);
             (gl.Uniform2f)(self.u_tex, (self.cell as f32) / (atlas.w as f32), (self.cell as f32) / (atlas.h as f32));
-            (gl.Uniform1i)(self.u_tex, 0);
+            (gl.Uniform1i)(self.u_smp, 0);
             (gl.Enable)(BLEND);
             (gl.BlendFunc)(ONE, ONE_MINUS_SRC_ALPHA);
             (gl.ClearColor)(0.0, 0.0, 0.0, 1.0);
