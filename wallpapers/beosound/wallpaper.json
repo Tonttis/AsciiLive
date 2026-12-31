@@ -16,10 +16,10 @@
     "fontSize": {
       "type": "slider",
       "label": "Zeichengröße (px)",
-      "min": 8,
+      "min": 6,
       "max": 24,
       "step": 1,
-      "default": 12
+      "default": 10
     },
     "glow": {
       "type": "slider",
@@ -38,6 +38,11 @@
       "type": "bool",
       "label": "Equalizer",
       "default": true
+    },
+    "queue": {
+      "type": "bool",
+      "label": "Spotify-Warteschlange (queue.json)",
+      "default": false
     },
     "demo": {
       "type": "bool",
@@ -67,6 +72,7 @@
         "glow": "Glow",
         "accent": "Accent color",
         "eq": "Equalizer",
+        "queue": "Spotify queue (queue.json)",
         "demo": "Demo (when nothing plays)",
         "background": "Background",
         "fps": "Max. FPS"
@@ -80,6 +86,7 @@
         "glow": "Parıltı",
         "accent": "Vurgu rengi",
         "eq": "Ekolayzır",
+        "queue": "Spotify sırası (queue.json)",
         "demo": "Demo (çalarken değil)",
         "background": "Arka plan",
         "fps": "Maks. FPS"
@@ -93,6 +100,7 @@
         "glow": "Resplandor",
         "accent": "Color de acento",
         "eq": "Ecualizador",
+        "queue": "Cola de Spotify (queue.json)",
         "demo": "Demo (sin reproducción)",
         "background": "Fondo",
         "fps": "FPS máx."
@@ -106,6 +114,7 @@
         "glow": "Lueur",
         "accent": "Couleur d'accent",
         "eq": "Égaliseur",
+        "queue": "File Spotify (queue.json)",
         "demo": "Démo (sans lecture)",
         "background": "Arrière-plan",
         "fps": "IPS max."
@@ -119,6 +128,7 @@
         "glow": "Bagliore",
         "accent": "Colore d'accento",
         "eq": "Equalizzatore",
+        "queue": "Coda Spotify (queue.json)",
         "demo": "Demo (senza riproduzione)",
         "background": "Sfondo",
         "fps": "FPS max"
@@ -132,6 +142,7 @@
         "glow": "Luminosidade",
         "accent": "Cor de destaque",
         "eq": "Equalizador",
+        "queue": "Fila do Spotify (queue.json)",
         "demo": "Demo (sem reprodução)",
         "background": "Fundo",
         "fps": "FPS máx."
@@ -145,6 +156,7 @@
         "glow": "Gloed",
         "accent": "Accentkleur",
         "eq": "Equalizer",
+        "queue": "Spotify-wachtrij (queue.json)",
         "demo": "Demo (zonder weergave)",
         "background": "Achtergrond",
         "fps": "Max. FPS"
@@ -158,6 +170,7 @@
         "glow": "Poświata",
         "accent": "Kolor akcentu",
         "eq": "Korektor",
+        "queue": "Kolejka Spotify (queue.json)",
         "demo": "Demo (bez odtwarzania)",
         "background": "Tło",
         "fps": "Maks. FPS"
@@ -171,6 +184,7 @@
         "glow": "Свечение",
         "accent": "Акцентный цвет",
         "eq": "Эквалайзер",
+        "queue": "Очередь Spotify (queue.json)",
         "demo": "Демо (без воспроизведения)",
         "background": "Фон",
         "fps": "Макс. FPS"
@@ -184,6 +198,7 @@
         "glow": "発光",
         "accent": "アクセントカラー",
         "eq": "イコライザー",
+        "queue": "Spotifyキュー(queue.json)",
         "demo": "デモ(再生なし)",
         "background": "背景",
         "fps": "最大FPS"
@@ -197,6 +212,7 @@
         "glow": "빛 번짐",
         "accent": "강조 색",
         "eq": "이퀄라이저",
+        "queue": "Spotify 대기열(queue.json)",
         "demo": "데모(재생 없음)",
         "background": "배경",
         "fps": "최대 FPS"
@@ -210,6 +226,7 @@
         "glow": "发光",
         "accent": "强调色",
         "eq": "均衡器",
+        "queue": "Spotify 队列 (queue.json)",
         "demo": "演示(无播放时)",
         "background": "背景",
         "fps": "最大 FPS"

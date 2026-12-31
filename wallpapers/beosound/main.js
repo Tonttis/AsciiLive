@@ -1,27 +1,46 @@
-// BeoSound 9000 – ASCII-Nachbau des sechs-CD-Wechslers von Bang & Olufsen:
-// sechs CDs in einer Reihe hinter schwarzem Glas, schlanker Laufwagen auf der Führung,
-// gebürstetes Aluminium. Reagiert auf die Windows-Wiedergabe (Titel, Künstler, Album,
-// Cover, Fortschritt, Play/Pause) und auf die Frequenzbänder der App (Equalizer).
-// Die sechs Alben bleiben dauerhaft gespeichert (App-Speicher / localStorage).
+// BeoSound 9000 – ASCII-Nachbau des Bang-&-Olufsen-CD-Turms: sechs CDs übereinander
+// hinter schwarzer Glasfront, schlanker Lesearm auf einer Führung an der Seite, der auf
+// der spielenden CD ruht. Gebürstetes Aluminium, skandinavische Zurückhaltung.
 //
-// Die CD-Flächen entstehen mit der vorhandenen Bild-zu-ASCII-Umwsetzung der Engine
-// (AsciiCells aus _shared/cells.js, dieselbe Kette wie beim Foto-Wallpaper): Das Cover
-// wird einmal je Album in Zeichen umgesetzt, das Ergebnis wird danach in jedem Bild
-// animiert (Drehglanz, wandernde Rillen, Abblenden, Auswahl).
+// Wiedergabe von der App ({"type":"media"}: Titel, Künstler, Album, Cover, Fortschritt,
+// Play/Pause). Optional (Eigenschaft "queue") liest die Szene alle 5 s queue.json aus
+// ihrem Ordner (Brücke von Spicetify/Spotify): die nächsten Titel belegen die
+// Scheibenplätze von oben nach unten; ist der Vorrat am Ende, öffnet sich die Glasfront,
+// die alten CDs werden ausgeworfen, neue eingeladen, die Front schließt.
+//
+// Die CD-Flächen entstehen mit der vorhandenen Bild-zu-ASCII-Umsetzung der Engine
+// (AsciiCells aus _shared/cells.js, dieselbe Kette wie beim Foto-Wallpaper): ein Cover
+// wird einmal in Zeichen umgesetzt, das Ergebnis wird je Bild animiert (Drehglanz,
+// wandernde Rillen, Kamerafahrt, Auswahl). Die Kamera zeigt zuerst den ganzen Turm,
+// fährt beim Plattenwechsel heraus und zoomt zum Start der Wiedergabe auf die CD.
 (function () {
   "use strict";
   const AW = window.AsciiLive;
-  const { sin, cos, atan2, hypot, min, max, abs, floor, ceil, round, pow, PI } = Math;
+  const { sin, cos, atan2, hypot, min, max, abs, floor, ceil, round, pow, exp, PI } = Math;
   const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
   const lerp = (a, b, t) => a + (b - a) * t;
+  const ease = (u) => (u < 0.5 ? 4 * u * u * u : 1 - pow(-2 * u + 2, 3) / 2);
   const hash = (x, y) => { const v = sin(x * 12.9898 + y * 78.233) * 43758.5453; return v - floor(v); };
+
+  // ---- Welt (Längeneinheiten, Hochformat): der Turm steht fest, die Kamera fährt
+  const W0 = 64, H0 = 192;
+  const M = {
+    LX: 8, RX: 56, TY: 6, BY: 182,          // Gehäuse
+    GX0: 11, GX1: 45, GY0: 20, GY1: 170,    // Glasfront
+    discX: 26, r: 11.5, pitch: 25, top: 32, // Scheiben (i von oben: y = top + pitch*i)
+    railX: 51, park: 24,                    // Führung und Arm-Parkposition
+  };
+  const discY = (i) => M.top + M.pitch * i;
 
   // ---- Palette: gebürstetes Aluminium, schwarzes Glas, warme Anzeige
   const ALU_HI = [190, 196, 202], ALU_MID = [138, 144, 150], ALU_LO = [92, 97, 103], ALU_DK = [54, 58, 63];
   const INK = [234, 230, 220], DIM = [116, 118, 122];
+  const RAMP = " .:-=+*#%@";
+  const rampCh = (l) => RAMP[1 + max(0, min(8, (l * 9) | 0))].codePointAt(0);   // feine Abstufung
+  const METAL = " ..--==";                            // gebürstetes Aluminium: waagerechte Striche
+  const metalCh = (l) => METAL[1 + max(0, min(5, (l * 6) | 0))].codePointAt(0);
   let ACC = [217, 164, 65], accHex = "";
   const alu = (l) => [lerp(ALU_DK[0], ALU_HI[0], l), lerp(ALU_DK[1], ALU_HI[1], l), lerp(ALU_DK[2], ALU_HI[2], l)];
-
   function parseAccent(v) {
     if (v === accHex) return ACC;
     accHex = v;
@@ -41,38 +60,51 @@
     }
     return out;
   }
+  function enc64(d) {
+    const T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let out = "";
+    for (let i = 0; i < d.length; i += 3) {
+      const v = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
+      out += T[(v >> 18) & 63] + T[(v >> 12) & 63] + T[(v >> 6) & 63] + T[v & 63];
+    }
+    return out;
+  }
 
-  // ---- Cover: 24x24 RGB-Rohdaten, einmal je Titel dekodiert
+  // ---- Cover: quadratische RGB-Rohdaten (24x24 von der App, 64x64 von der Brücke) –
+  // die Kantenlänge wird aus der Bytezahl abgeleitet, einmal je Titel dekodiert
   const artCache = new Map();
   function decodeArt(b) {
     if (!b) return null;
     let a = artCache.get(b);
     if (a) return a;
     const d = b64(b);
-    if (d.length < 1728) return null;
-    a = { r: new Float32Array(576), g: new Float32Array(576), b: new Float32Array(576), m: 1 };
-    let m = 0;
-    for (let i = 0; i < 576; i++) {
+    const side = round(Math.sqrt(d.length / 3));
+    if (side < 8 || side * side * 3 !== d.length) return null;
+    const n = side * side;
+    a = { side, r: new Float32Array(n), g: new Float32Array(n), b: new Float32Array(n), m: 1, avg: [0, 0, 0] };
+    let m = 0, sr = 0, sg = 0, sb = 0;
+    for (let i = 0; i < n; i++) {
       const r = d[i * 3], g = d[i * 3 + 1], q = d[i * 3 + 2];
       a.r[i] = r; a.g[i] = g; a.b[i] = q;
+      sr += r; sg += g; sb += q;
       if (r > m) m = r; if (g > m) m = g; if (q > m) m = q;
     }
+    a.avg = [sr / n, sg / n, sb / n];
     a.m = m > 60 ? min(1.7, 236 / m) : 1.5;
     artCache.set(b, a);
-    if (artCache.size > 14) artCache.delete(artCache.keys().next().value);
+    if (artCache.size > 20) artCache.delete(artCache.keys().next().value);
     return a;
   }
 
-  // ---- Sammlung: sechs Alben, bleibt über Neuladen hinweg
+  // ---- Sammlung (Ersatz für freie Plätze) bleibt über Neuladen hinweg
   const STORE = "beosound9000";
-  let discs = [], lru = 1, sel = -1, cur = null;
-  const FX = [], SNAP = [], SNAP_OLD = [];
-  for (let i = 0; i < 6; i++) { FX[i] = { rot: 0, gp: 0, vel: 0 }; SNAP[i] = null; SNAP_OLD[i] = null; }
-
+  let discs = [], lru = 1, cur = null, armSlot = 0;
+  const SLT = [];                      // je Platz: Umsetzung, Ausblenden, Drehzustand
+  for (let i = 0; i < 6; i++) SLT[i] = { rec: null, old: null, rot: 0, gp: 0, vel: 0 };
   function save() {
     try {
       localStorage.setItem(STORE, JSON.stringify({
-        discs: discs.filter((d) => !d.demo).map((d) => ({ key: d.key, title: d.title, artist: d.artist, album: d.album, art: d.art, lru: d.lru })),
+        discs: discs.filter((d) => d && !d.demo).map((d) => ({ key: d.key, akey: d.akey, title: d.title, artist: d.artist, album: d.album, art: d.art, lru: d.lru })),
         lru,
       }));
     } catch (e) { /* ohne Speicher geht es auch */ }
@@ -88,82 +120,121 @@
   }
   load();
 
-  // ---- Laufwagen und Drehzustand
-  const head = { x: null, from: 0, to: 0, t: 1, dur: 1 };
-  let spinTarget = 0, glowK = 0;
-  function startMove(to) {
-    if (head.x == null) head.x = to;
-    head.from = head.x; head.to = to; head.t = 0;
-    head.dur = min(2.6, max(0.9, abs(to - head.from) * 0.045));
+  // ---- Kamera, Arm, Mechanik
+  const cam = { z: 1, x: W0 / 2, y: H0 / 2, tz: 1, tx: W0 / 2, ty: H0 / 2 };
+  const camFull = () => { cam.tz = 1; cam.tx = W0 / 2; cam.ty = H0 / 2; };
+  const camDisc = (i) => { cam.tz = 2.6; cam.tx = M.discX + 2; cam.ty = discY(i); };
+  const arm = { y: M.park, from: 0, to: 0, t: 1, dur: 1 };
+  function startArm(to) {
+    arm.from = arm.y; arm.to = to; arm.t = 0;
+    arm.dur = min(2.8, max(0.8, abs(to - arm.from) * 0.06));
   }
+  // Magazinwechsel: 0 Glas öffnen, 1 auswerfen, 2 einlegen, 3 schließen
+  const mech = { ph: -1, t: 0, pend: null };
+  const MECH_D = [1.1, 1.5, 1.5, 1.1];
 
   // ---- Wiedergabe von der App: {"type":"media", title, artist, album, playing, pos, dur, art}
+  function makeDisc(title, artist, album, art, demo) {
+    return {
+      key: (artist || "") + "|" + (title || "") + "|" + (album || ""),   // Titel-Identität
+      akey: (artist || "") + "|" + (album || title),                     // Platten-Identität: Album
+      title: title || "", artist: artist || "", album: album || "",
+      art: art || null, from: null, fade: 1, lru: ++lru, demo: !!demo,
+    };
+  }
+  function putDisc(i, d, prev) {
+    d.lru = ++lru;
+    if (prev && prev.art) { d.from = prev.art; d.fade = 0; }
+    discs[i] = d;
+    save();
+  }
   function handleMedia(d, demo) {
     if (!d || d.type !== "media") return;
     if (!d.title) { cur = null; return; }
-    const album = d.album || d.title, dk = (d.artist || "") + "|" + album;
-    if (cur && cur.dk === dk) {  // gleicher Titel: nur Fortschritt/Pause
+    const nd = makeDisc(d.title, d.artist, d.album, d.art, demo);
+    if (cur && cur.key === nd.key) {         // gleicher Titel: nur Fortschritt/Pause
       cur.playing = !!d.playing; cur.pos = +d.pos || 0; cur.dur = +d.dur || 0; cur.at = performance.now();
       return;
     }
-    let i = -1;
-    for (let q = 0; q < discs.length; q++) if (discs[q].key === dk) { i = q; break; }
-    if (i >= 0) {
-      // gleiches Album, neuer Titel: Information erneuern, Kopf bleibt stehen
-      const w = discs[i];
-      w.title = d.title; w.artist = d.artist || "";
-      if (d.art && d.art !== w.art) { w.from = w.art; w.fade = w.art ? 0 : 1; w.art = d.art; }
-      w.lru = ++lru;
+    let moved = false, mechGo = false;
+    const here = discs[armSlot];
+    if (here && here.akey === nd.akey) {
+      // gleiches Album, neuer Titel: Information erneuern, Arm bleibt stehen
+      here.title = d.title; here.artist = d.artist || ""; here.lru = ++lru; save();
     } else {
-      // neues Album: den am längsten nicht gespielten Platz wiederverwenden
-      const slot = discs.length < 6 ? discs.length : discs.reduce((m, w, q) => (w.lru < discs[m].lru ? q : m), 0);
-      const prev = discs[slot] || null;
-      discs[slot] = {
-        key: dk, title: d.title, artist: d.artist || "", album,
-        art: d.art || (prev && prev.art) || null,
-        from: prev ? prev.art : null, fade: prev && prev.art ? 0 : 1,
-        lru: ++lru, demo: !!demo,
-      };
-      i = slot;
+      let found = -1;
+      for (let q = 0; q < 6; q++) if (discs[q] && discs[q].akey === nd.akey) { found = q; break; }
+      if (found >= 0) { armSlot = found; moved = true; }   // Album liegt schon im Magazin: Arm dorthin
+      else if (armSlot >= 5) {
+        // Platz vorbei: von oben weitermachen – mit Queue als Magazinwechsel
+        armSlot = 0;
+        if (queueFresh()) { startMech(buildMagazine(nd)); mechGo = true; }
+        else { putDisc(0, nd, discs[0]); moved = true; }
+      } else {
+        putDisc(armSlot + 1, nd, discs[armSlot + 1]);
+        armSlot++; moved = true;
+      }
     }
-    save();
-    sel = i;
-    cur = { dk, title: d.title, artist: d.artist || "", album, playing: !!d.playing, pos: +d.pos || 0, dur: +d.dur || 0, at: performance.now(), demo: !!demo };
+    if (moved) { camFull(); startArm(discY(armSlot)); fillBelow(5); }
+    cur = { key: nd.key, akey: nd.akey, title: nd.title, artist: nd.artist, album: nd.album, playing: !!d.playing, pos: +d.pos || 0, dur: +d.dur || 0, at: performance.now(), demo: !!demo, arrived: !moved && !mechGo };
   }
   if (window.chrome && window.chrome.webview) window.chrome.webview.addEventListener("message", (e) => handleMedia(e.data));
 
-  // ---- Geometrie (x in Spalten, y in Reihen; Kreise über das Zeichen-Seitenverhältnis)
-  let G = null, geoId = 0, CS = null;
-  function makeGeo(s) {
-    const A = s.cw / s.ch, Wu = s.cols * A, Hu = s.rows;
-    let d = min(Wu * 0.058, (Hu * 0.72 - 9.4) / 2);
-    d = max(2.1, d);
-    const strip = max(1.4, d * 0.24);
-    const mh = 2 * d + 2 * strip + 9.4;
-    const mw = min(Wu * 0.93, d * 15.5);
-    const cxm = s.cols / 2, my = Hu / 2 + mh * 0.02;
-    const hw = mw / 2 / A;
-    const MT = my - mh / 2, MB = my + mh / 2;
-    const GT = MT + strip, GB = MB - strip;
-    const GL = cxm - hw + (strip * 0.9) / A, GR = cxm + hw - (strip * 0.9) / A;
-    const railY = MT + strip + 0.9;
-    const discY = MT + strip + 2.0 + d;
-    const textY = MB - strip - 1.6;
-    const progY = textY - 1.4;
-    const eqBase = progY - 1.0;
-    const eqH = max(1.1, min(3, discY - d - eqBase - 0.4));
-    const eqN = max(8, floor((GR - GL) * 0.52 / 2));
-    const pitch = (GR - GL - 2 * (d * 0.35) / A) / 6;
-    return {
-      A, d, strip, mh, cxm, my, hw, mw, MT, MB, GT, GB, GL, GR, railY, discY, textY, progY, eqBase, eqH, eqN,
-      eqX: (GL + GR) / 2 - eqN, pitch,
-      slotX: (i) => GL + (d * 0.35) / A + pitch * (i + 0.5),
-      park: GL + (d * 0.5) / A, cr: strip * 1.1,
-      cols: s.cols, rows: s.rows,
-    };
+  // ---- Spotify-Brücke (Spicetify schreibt queue.json in diesen Ordner)
+  const queue = { data: null, at: 0, poll: 0 };
+  const queueOn = (s) => !!s.props.queue && !AW.preview;
+  function queueFresh() { return queue.data && Date.now() - queue.data.at < 60000; }
+  async function pollQueue() {
+    try {
+      const r = await fetch("queue.json?" + Date.now());
+      if (!r.ok) { queue.data = null; return; }
+      const j = await r.json();
+      if (j && Array.isArray(j.queue) && j.updated) queue.data = { at: +j.updated || Date.now(), list: j.queue.filter((t) => t && t.title).slice(0, 24) };
+      else queue.data = null;
+    } catch (e) { queue.data = null; }
   }
+  function nextUpcoming(used) {               // nächster Queue-Titel mit noch freiem Album
+    if (!queueFresh()) return null;
+    for (const t of queue.data.list) {
+      const k = (t.artist || "") + "|" + (t.album || t.title);
+      if (!used[k]) { used[k] = 1; return t; }
+    }
+    return null;
+  }
+  function fillBelow(upto) {                  // kommende Alben auf die Plätze unter dem Arm
+    const used = {};
+    if (cur) used[cur.akey] = 1;
+    for (let i = 0; i <= armSlot; i++) if (discs[i]) used[discs[i].akey] = 1;
+    for (let s2 = armSlot + 1; s2 <= upto; s2++) {
+      const t = nextUpcoming(used);
+      if (!t) break;
+      const d = makeDisc(t.title, t.artist, t.album, t.art, false);
+      putDisc(s2, d, discs[s2]);
+    }
+  }
+  function buildMagazine(playing) {           // sechs frische Plätze: laufendes Album + die nächsten fünf
+    const pend = [], used = {};
+    pend.push(playing); used[playing.akey] = 1;
+    for (let k = 1; k < 6; k++) {
+      const t = nextUpcoming(used);
+      if (t) pend.push(makeDisc(t.title, t.artist, t.album, t.art, false));
+    }
+    const rest = discs.filter((d) => d && !d.demo && !used[d.akey]).sort((a, b) => b.lru - a.lru);
+    for (let k = pend.length; k < 6; k++) {
+      const d = rest.shift();
+      if (d) { used[d.akey] = 1; pend.push(d); }
+    }
+    for (let k = pend.length; k < 6; k++) pend.push(null);
+    return pend;
+  }
+  function startMech(pend) { mech.ph = 0; mech.t = 0; mech.pend = pend; mech.committed = false; startArm(M.park); camFull(); }
 
   // ---- Zeichen setzen (Echtfarben: jede Zelle hat eigenes RGB in s.rgba)
+  let CS = null, SX = 1, SY = 1, CXM = 0, CYM = 0;   // Kamera: Zellen je Einheit, Ursprung
+  const wcx = (wx) => (wx - cam.x) * SX + CXM;
+  const wcy = (wy) => (wy - cam.y) * SY + CYM;
+  const cellW = (cx) => (cx - CXM) / SX + cam.x;
+  const cellH = (cy) => (cy - CYM) / SY + cam.y;
   function put(s, x, y, cp, c, a) {
     x |= 0; y |= 0;
     if (x < 0 || y < 0 || x >= s.cols || y >= s.rows) return;
@@ -171,6 +242,7 @@
     s.chars[i] = cp; s.alpha[i] = a > 1 ? 1 : a;
     s.rgba[o] = c[0]; s.rgba[o + 1] = c[1]; s.rgba[o + 2] = c[2]; s.rgba[o + 3] = 255;
   }
+  function putW(s, wx, wy, cp, c, a) { put(s, wcx(wx), wcy(wy), cp, c, a); }
   function txt(s, x, y, str, c, a) {
     let i = 0;
     for (const ch of str) {
@@ -180,243 +252,194 @@
   }
 
   // ---- CD-Fläche: Pixel malen, dann die bestehende Umsetzung (AsciiCells) laufen lassen.
-  // Läuft nur, wenn ein neues Album kommt oder sich die Geometrie ändert.
-  function paintDisc(s, i) {
-    const g = G, A = g.A, cx = g.slotX(i), cy = g.discY, r = g.d;
-    const d = discs[i] || null;
-    const art = decodeArt(d && d.art);
-    const rr = r * 0.93, ringF = 10;
-    const x0 = max(0, floor(cx - r / A - 1)), x1 = min(s.cols - 1, ceil(cx + r / A + 1));
-    const y0 = max(0, floor(cy - r - 1)), y1 = min(s.rows - 1, ceil(cy + r + 1));
+  // Läuft bei neuem Cover oder wenn die Kamera die Zellgröße merklich ändert.
+  const recCache = new Map();
+  function discRCells() { return M.r * SY; }
+  function paintDisc(s, art, rR) {
+    const cx = wcx(M.discX), cy = wcy(discY(0));
+    const rr = M.r * 0.93, ringF = 10;
+    const half = rR * (SX / SY) + 1;
+    const x0 = max(0, floor(cx - half)), x1 = min(s.cols - 1, ceil(cx + half));
+    const y0 = max(0, floor(cy - rR - 1)), y1 = min(s.rows - 1, ceil(cy + rR + 1));
     const W2 = CS.W, px = CS.px;
+    const artD = decodeArt(art);
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         for (let j = 0; j < 4; j++) {
           const o0 = ((y * 4 + j) * W2 + x * 2) * 4;
           for (let k = 0; k < 2; k++) {
-            const dxu = (x + (k + 0.5) / 2 - cx) * A, dyu = y + (j + 0.5) / 4 - cy;
+            const wx = M.discX + (x + (k + 0.5) / 2 - cx) / SX;
+            const wy = discY(0) + (y + (j + 0.5) / 4 - cy) / SY;
+            const dxu = wx - M.discX, dyu = wy - discY(0);
             const dist = hypot(dxu, dyu);
             const o = o0 + k * 4;
-            if (dist > r) { px[o] = px[o + 1] = px[o + 2] = 0; continue; }
-            const aa = clamp01((r - dist) / 0.5);
-            let R = 0, Gc = 0, B = 0;
-            if (dist < r * 0.17) {                       // Nabe mit Spindel
-              if (dist >= r * 0.065) {
+            if (dist > M.r) { px[o] = px[o + 1] = px[o + 2] = 0; continue; }
+            const aa = clamp01((M.r - 0.12 - dist) / 0.55);
+            let R = 0, G = 0, B = 0;
+            if (dist < M.r * 0.17) {                    // Nabe mit Spindel
+              if (dist >= M.r * 0.065) {
                 const c = alu(min(1, 0.5 + 0.12 * sin(dist * 30)));
-                R = c[0]; Gc = c[1]; B = c[2];
+                R = c[0]; G = c[1]; B = c[2];
               }
-            } else if (dist > rr) {                      // Silverrim
-              const c = alu(min(1, 0.36 + 0.42 * max(0, -dyu / r)));
-              R = c[0]; Gc = c[1]; B = c[2];
-            } else if (art) {                            // Coverdruck
+            } else if (dist > rr) {                     // Silverrim
+              const c = alu(min(1, 0.36 + 0.42 * max(0, -dyu / M.r)));
+              R = c[0]; G = c[1]; B = c[2];
+            } else if (artD) {                          // Coverdruck
+              const sd = artD.side;
               const u = clamp01(0.5 + 0.5 * dxu / rr), v = clamp01(0.5 + 0.5 * dyu / rr);
-              const q = ((v * 23.99) | 0) * 24 + ((u * 23.99) | 0);
-              const gr = 1 - 0.05 * (0.5 + 0.5 * sin(dist * ringF));
-              R = min(255, art.r[q] * art.m) * gr;
-              Gc = min(255, art.g[q] * art.m) * gr;
-              B = min(255, art.b[q] * art.m) * gr;
-            } else {                                     // unbespielte CD
-              const band = max(0, 1 - abs(dist / r - 0.55) * 1.8);
-              const l = clamp01(0.42 + 0.26 * band + 0.06 * sin(dist * ringF) + 0.06 * max(0, -dyu / r));
+              const q = ((v * (sd - 0.01)) | 0) * sd + ((u * (sd - 0.01)) | 0);
+              const gr = 1 - 0.07 * (0.5 + 0.5 * sin(dist * ringF));
+              R = min(255, artD.r[q] * artD.m) * gr;
+              G = min(255, artD.g[q] * artD.m) * gr;
+              B = min(255, artD.b[q] * artD.m) * gr;
+            } else {                                    // unbespielte CD
+              const band = max(0, 1 - abs(dist / M.r - 0.55) * 1.8);
+              const l = clamp01(0.42 + 0.26 * band + 0.06 * sin(dist * ringF) + 0.06 * max(0, -dyu / M.r));
               const c = alu(l);
-              R = c[0]; Gc = c[1]; B = c[2];
+              R = c[0]; G = c[1]; B = c[2];
             }
-            px[o] = R * aa; px[o + 1] = Gc * aa; px[o + 2] = B * aa;
+            px[o] = R * aa; px[o + 1] = G * aa; px[o + 2] = B * aa;
           }
         }
       }
     }
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) CS.drawCell(x, y);
-    // Momentaufnahme des Umsetzungsergebnisses für die Animation je Bild
-    const w = x1 - x0 + 1, h = y1 - y0 + 1, n = w * h;
-    const rec = { geo: geoId, art: d ? d.art : null, x0, y0, w, h, ch: new Uint32Array(n), rg: new Float32Array(n * 3), al: new Float32Array(n) };
+    // Momentaufnahme relativ zum Scheibenmittelpunkt (Zellen sind höher als breit: eigener Radius je Achse)
+    const RV = ceil(rR) + 1, RH = ceil(half) + 1, w2 = 2 * RH + 1, h2 = 2 * RV + 1, n = w2 * h2;
+    const rec = { art: art || "", r: rR, RH, RV, w: w2, ch: new Uint32Array(n), rg: new Float32Array(n * 3), al: new Float32Array(n) };
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-      const si = y * s.cols + x, di = (y - y0) * w + (x - x0), o = si * 4;
+      const si = y * s.cols + x, o = si * 4;
+      const rx = round(x - cx), ry = round(y - cy);
+      if (abs(rx) > RH || abs(ry) > RV) continue;
+      const di = (ry + RV) * w2 + (rx + RH);
       rec.ch[di] = s.chars[si];
       rec.rg[di * 3] = s.rgba[o]; rec.rg[di * 3 + 1] = s.rgba[o + 1]; rec.rg[di * 3 + 2] = s.rgba[o + 2];
       rec.al[di] = s.alpha[si];
     }
-    SNAP[i] = rec;
+    return rec;
   }
-  function ensureSnaps(s) {
+  function getRec(s, art) {
+    const rR = round(discRCells() * 2) / 2;
+    const k = (art || "") + "|" + rR;
+    let rec = recCache.get(k);
+    if (!rec) {
+      rec = paintDisc(s, art, rR);
+      recCache.set(k, rec);
+      if (recCache.size > 30) recCache.delete(recCache.keys().next().value);
+    }
+    return rec;
+  }
+  function ensureSlots(s, dt) {
     for (let i = 0; i < 6; i++) {
-      const d = discs[i] || null, rec = SNAP[i];
-      if (rec && rec.geo === geoId && rec.art === (d && d.art)) continue;
-      SNAP_OLD[i] = rec && rec.geo === geoId && d && d.fade < 1 ? rec : null;
-      paintDisc(s, i);
+      const d = discs[i];
+      const rec = getRec(s, d ? d.art : null);
+      if (SLT[i].rec !== rec) { SLT[i].old = SLT[i].rec; SLT[i].rec = rec; }
+      if (d && d.fade < 1) d.fade = min(1, d.fade + dt * 0.9);
     }
   }
 
-  // ---- CD je Bild: Momentaufnahme mit Drehglanz, wandernden Rillen und Auswahl beleuchten
-  function drawDisc(s, i) {
-    const g = G, rec = SNAP[i];
+  // ---- CD je Bild: Momentaufnahme mit Drehglanz, wandernden Rillen und Auswahl
+  function drawDisc(s, i, offW, alpha, recO, oldO) {
+    const rec = recO || (SLT[i] && SLT[i].rec);
     if (!rec) return;
-    const old = SNAP_OLD[i], d = discs[i], f = FX[i];
+    const old = oldO !== undefined ? oldO : SLT[i].old;
+    const d = discs[i], f = SLT[i];
     const fa = d && old && d.fade < 1 ? d.fade : 1;
-    if (fa >= 1) SNAP_OLD[i] = null;
-    const selD = i === sel && !!cur;
-    const A = g.A, r = g.d, cx = g.slotX(i), cy = g.discY, ringF = 88 / r, rot = f.rot;
-    for (let y = 0; y < rec.h; y++) {
-      const sy = rec.y0 + y;
-      for (let x = 0; x < rec.w; x++) {
-        const n = y * rec.w + x;
+    const selD = i === armSlot && !!cur;
+    const cx = wcx(M.discX + (offW || 0)), cy = wcy(discY(i));
+    const ringF = 10, rot = f.rot;
+    for (let ry = -rec.RV; ry <= rec.RV; ry++) {
+      for (let rx = -rec.RH; rx <= rec.RH; rx++) {
+        const n = (ry + rec.RV) * rec.w + (rx + rec.RH);
         let ch = rec.ch[n];
         if (!ch || ch === 32) continue;
-        let R = rec.rg[n * 3], Gc = rec.rg[n * 3 + 1], B = rec.rg[n * 3 + 2], a = rec.al[n];
-        if (old) {                                   // weicher Albumwechsel
+        let R = rec.rg[n * 3], G = rec.rg[n * 3 + 1], B = rec.rg[n * 3 + 2], a = rec.al[n];
+        if (old && fa < 1 && old.RH === rec.RH && old.RV === rec.RV) {
           const oc = old.ch[n];
           if (oc && oc !== 32) {
             ch = fa < 0.5 ? oc : ch;
-            R = lerp(old.rg[n * 3], R, fa); Gc = lerp(old.rg[n * 3 + 1], Gc, fa); B = lerp(old.rg[n * 3 + 2], B, fa);
+            R = lerp(old.rg[n * 3], R, fa); G = lerp(old.rg[n * 3 + 1], G, fa); B = lerp(old.rg[n * 3 + 2], B, fa);
             a = lerp(old.al[n], a, fa);
           }
         }
-        const sx = rec.x0 + x, dxu = (sx - cx) * A, dyu = sy - cy;
-        const dist = hypot(dxu, dyu), ang = atan2(dyu, dxu);
-        const gr = 1 - 0.08 * (0.5 + 0.5 * sin(dist * ringF - f.gp));        // Rillen wandern
-        const sheen = pow(max(0, cos(ang - rot + 2.3)), 20) * 0.6;           // Schleifglanz dreht
-        const back = pow(max(0, cos(ang - rot - 0.9 + PI)), 14) * 0.32;      // Gegenlicht, dreht mit
-        const spec = sheen + back + pow(max(0, cos(ang + 2.35)), 8) * 0.22 * (0.3 + 0.7 * sin(PI * min(1, dist / r)));
-        R *= gr; Gc *= gr; B *= gr;
-        R += (255 - R) * spec; Gc += (255 - Gc) * spec; B += (255 - B) * spec;
+        const wxu = (rx + 0.5) / SX, wyu = (ry + 0.5) / SY;
+        const dist = hypot(wxu, wyu), ang = atan2(wyu, wxu);
+        const gr = 1 - 0.08 * (0.5 + 0.5 * sin(dist * ringF - f.gp));         // Rillen wandern
+        const sheen = pow(max(0, cos(ang - rot + 2.3)), 20) * 0.6;            // Schleifglanz dreht
+        const back = pow(max(0, cos(ang - rot - 0.9 + PI)), 14) * 0.32;       // Gegenlicht
+        const spec = sheen + back + pow(max(0, cos(ang + 2.35)), 8) * 0.22 * (0.3 + 0.7 * sin(PI * min(1, dist / M.r)));
+        R *= gr; G *= gr; B *= gr;
+        R += (255 - R) * spec; G += (255 - G) * spec; B += (255 - B) * spec;
         a = min(1, a * gr + spec * 0.25);
-        if (!selD) {                                 // nicht gewählt: ruhiger, entsättigt
-          const gray = (R + Gc + B) / 3;
-          R = (R + (gray - R) * 0.4) * 0.62; Gc = (Gc + (gray - Gc) * 0.4) * 0.62; B = (B + (gray - B) * 0.4) * 0.62;
+        if (!selD) {
+          const gray = (R + G + B) / 3;
+          R = (R + (gray - R) * 0.4) * 0.62; G = (G + (gray - G) * 0.4) * 0.62; B = (B + (gray - B) * 0.4) * 0.62;
           a *= 0.9;
         }
-        put(s, sx, sy, ch, [R, Gc, B], a);
+        a *= alpha;
+        if (a < 0.02) continue;
+        put(s, cx + rx, cy + ry, ch, [R, G, B], a);
       }
     }
-    if (selD && f.vel > 0.05) {                      // drehende Markierung auf der Spindel
-      const hr = r * 0.12;
-      put(s, cx + cos(rot) * hr / A, cy + sin(rot) * hr, 42, [235, 228, 214], 0.85 * f.vel);
+    if (!offW && selD && f.vel > 0.05) {               // drehende Markierung auf der Spindel
+      const hr = M.r * 0.12;
+      putW(s, M.discX + cos(rot) * hr, discY(i) + sin(rot) * hr, 42, [235, 228, 214], 0.85 * f.vel);
     }
   }
 
-  // ---- Gehäuse: gebürstete Aluminium-Fasen, schwarzes Glas, Bodenschein
-  function drawMachine(s, t) {
-    const g = G, A = g.A;
-    const x0 = max(0, floor(g.cxm - g.hw - 2)), x1 = min(s.cols - 1, ceil(g.cxm + g.hw + 2));
-    const y0 = max(0, floor(g.MT - 1)), y1 = min(s.rows - 1, ceil(g.MB + 2));
-    const cr = g.cr, inX = g.mw / 2 - cr, inY = g.mh / 2 - cr;
+  // ---- Gehäuse: Fasen, Glas, Bodenschein (alles in Weltkoordinaten)
+  function drawMachine(s) {
+    const x0 = max(0, floor(wcx(M.LX - 2))), x1 = min(s.cols - 1, ceil(wcx(M.RX + 2)));
+    const y0 = max(0, floor(wcy(M.TY - 1))), y1 = min(s.rows - 1, ceil(wcy(M.BY + 2)));
     for (let y = y0; y <= y1; y++) {
+      const wy = cellH(y);
       for (let x = x0; x <= x1; x++) {
-        const dxu = max(abs(x - g.cxm) * A - inX, 0), dyu = max(abs(y - g.my) - inY, 0);
-        if (dxu * dxu + dyu * dyu > cr * cr) {
-          if (y > g.MB + 0.4 && y < g.MB + 2.2) {    // matter Bodenschein als "Reflexion"
-            const k = 1 - (y - g.MB - 0.4) / 1.8;
-            if (hash(x, y * 3) < 0.4) put(s, x, y, 46, ALU_DK, 0.10 * k * k);
-          }
+        const wx = cellW(x);
+        if (wx < M.LX - 1.6 || wx > M.RX + 1.6 || wy < M.TY - 1 || wy > M.BY + 1) {
+          if (wy > M.BY + 1.5 && wy < M.BY + 5 && hash(x, y * 3) < 0.3) put(s, x, y, 46, ALU_DK, 0.09);
           continue;
         }
-        const side = 1 - max(0, (abs(x - g.cxm) * A - (g.mw / 2 - 2.4)) / 2.4) * 0.22;
-        if (y < g.GT) {                              // obere Fase
-          const l = clamp01((0.86 - (y - g.MT) / max(0.5, g.strip) * 0.34 + (hash(x >> 3, y * 7) - 0.5) * 0.10) * side);
-          put(s, x, y, l > 0.72 ? 61 : l > 0.42 ? 45 : 46, alu(l), 0.8);
-        } else if (y > g.GB) {                       // untere Fase
-          const l = clamp01((0.30 + (g.MB - y) / max(0.5, g.strip) * 0.30 + (hash(x >> 3, y * 7) - 0.5) * 0.08) * side);
-          put(s, x, y, l > 0.5 ? 45 : 46, alu(l), 0.72);
-        } else if (y < g.GT + 0.9) {                 // Glaskante
+        const side = 1 - max(0, abs(wx - (M.LX + M.RX) / 2) - (M.RX - M.LX) / 2 + 2.4) * 0.06;
+        if (wy < M.GY0) {                              // oberer Balken
+          const l = clamp01((0.86 - (wy - M.TY) / 12 * 0.3 + (hash(x >> 3, y * 7) - 0.5) * 0.10) * side);
+          put(s, x, y, metalCh(l), alu(l), 0.8);
+        } else if (wy > M.GY1) {                       // unterer Balken
+          const l = clamp01((0.30 + (M.BY - wy) / 12 * 0.30 + (hash(x >> 3, y * 7) - 0.5) * 0.08) * side);
+          put(s, x, y, metalCh(l), alu(l), 0.72);
+        } else if (wx < M.GX0) {                       // linke Aluminiumkante
+          const l = clamp01(0.62 - (wx - M.LX) / 3 * 0.4 + (hash(y >> 2, x) - 0.5) * 0.06);
+          put(s, x, y, l > 0.52 ? 124 : l > 0.3 ? 58 : 46, alu(l), 0.75);
+        } else if (wx > M.GX1) {                       // rechte Leiste mit Führung
+          const l = clamp01(0.55 - (wx - M.GX1) / 10 * 0.32 + (hash(y >> 2, x + 7) - 0.5) * 0.06);
+          put(s, x, y, l > 0.42 ? 124 : 46, alu(l), 0.62);
+        } else if (wy < M.GY0 + 0.9) {                 // Glaskante oben
           put(s, x, y, 45, [150, 158, 168], 0.11);
-        } else if (hash(x, y) < 0.05) {              // Glas: nahezu leer
-          put(s, x, y, 46, [64, 72, 84], 0.10);
+        } else if (wx < M.GX0 + 0.8 || wx > M.GX1 - 0.8) {  // Glas-Kanten
+          put(s, x, y, 124, [120, 128, 138], 0.14);
+        } else if (hash(x, y) < 0.045) {               // Glas: nahezu leer
+          put(s, x, y, 46, [64, 72, 84], 0.09);
         }
       }
     }
-    if (g.strip >= 1.6) {                            // geätzte Schrift
-      const by = round(g.MT + g.strip / 2);
-      if (13 < g.hw * 2 * 0.5) txt(s, round(g.cxm - 6.5), by, "BeoSound 9000", ALU_DK, 0.6);
-    }
+    if (cam.z < 1.4) txt(s, round(wcx(W0 / 2) - 6.5), round(wcy(M.TY + 6)), "BeoSound 9000", ALU_DK, 0.55);
   }
 
-  // ---- Sanfter Schein hinter der gewählten CD
-  function drawGlow(s) {
-    if (glowK < 0.03 || sel < 0) return;
-    const g = G, A = g.A, cx = g.slotX(sel), cy = g.discY, r = g.d;
-    const pulse = 0.85 + 0.15 * sin(performance.now() * 0.002);
-    const x0 = max(0, floor(cx - r * 1.6 / A)), x1 = min(s.cols - 1, ceil(cx + r * 1.6 / A));
-    const y0 = max(0, floor(cy - r * 1.6)), y1 = min(s.rows - 1, ceil(cy + r * 1.6));
-    for (let y = y0; y <= y1; y++) {
-      const dyu = y - cy;
-      for (let x = x0; x <= x1; x++) {
-        const dist = hypot((x - cx) * A, dyu);
-        if (dist < r || dist > r * 1.55) continue;
-        const k = glowK * 0.16 * pulse * max(0, 1 - (dist - r) / (0.55 * r));
-        if (k < 0.015) continue;
-        const i = y * s.cols + x;
-        if (s.chars[i] === 32) put(s, x, y, 46, [214, 208, 196], k);
-      }
-    }
-  }
-
-  // ---- Führung und Laufwagen
-  function drawRail(s) {
-    const g = G, ry = round(g.railY), xa = round(g.GL + 1), xb = round(g.GR - 1);
-    for (let x = xa; x <= xb; x++) put(s, x, ry, 45, ALU_LO, 0.42);
-    put(s, xa - 1, ry, 43, ALU_MID, 0.7);
-    put(s, xb + 1, ry, 43, ALU_MID, 0.7);
-  }
-  function drawHeadUnit(s, t) {
-    const g = G, hx = round(head.x), ry = round(g.railY);
-    const moving = head.t < 1;
-    const pulse = 0.5 + 0.5 * sin(t * 5.1);
-    const scanning = cur && cur.playing && head.t >= 1;
-    put(s, hx - 1, ry, 91, ALU_HI, 1); put(s, hx, ry, 35, ALU_HI, 1); put(s, hx + 1, ry, 93, ALU_HI, 1);
-    put(s, hx - 1, ry + 1, 124, ALU_MID, 0.85); put(s, hx + 1, ry + 1, 124, ALU_MID, 0.85);
-    put(s, hx, ry + 1, 42, ACC, moving ? 0.55 : 0.55 + 0.45 * (scanning ? pulse : 0.25));
-    if (scanning) put(s, hx, ry + 2, 46, ACC, 0.10 + 0.25 * pulse);
-  }
-
-  // ---- Equalizer: schmale Balken, dezent (Frequenzbänder der App)
-  function drawEq(s) {
-    const g = G, live = AW.hasAudio() && cur && cur.playing;
-    const y = round(g.eqBase), hmax = g.eqH, b = live && AW.audio && AW.audio.length ? AW.audio : null;
-    for (let i = 0; i < g.eqN; i++) {
-      const x = round(g.eqX + i * 2);
-      let v = 0;
-      if (b) {
-        const f = (i + 0.5) / g.eqN * (b.length - 1), q = floor(f);
-        v = clamp01(pow(b[q] + (b[min(b.length - 1, q + 1)] - b[q]) * (f - q), 1.2) * 1.15);
-      }
-      const h = round(v * hmax), k = min(1, 0.25 + v * 0.75);
-      const c = [lerp(DIM[0], ACC[0], k), lerp(DIM[1], ACC[1], k), lerp(DIM[2], ACC[2], k)];
-      for (let q = 0; q < h; q++) put(s, x, y - q, q === h - 1 ? 43 : 58, c, 0.30 + 0.5 * v);
-      if (!h && (i & 1) === 0) put(s, x, y, 46, DIM, 0.10);
-    }
-  }
-
-  // ---- Anzeige: Titel, Künstler, Zeit, Fortschritt
-  const fmt = (v) => { v = max(0, v | 0); return ((v / 60) | 0) + ":" + ("0" + (v % 60)).slice(-2); };
-  function drawInfo(s) {
-    const g = G, y = round(g.textY), xa = round(g.GL) + 1, xb = round(g.GR) - 1;
-    if (cur) {
-      const pos = cur.playing ? min(cur.dur, cur.pos + (performance.now() - cur.at) / 1000) : cur.pos;
-      const right = (cur.playing ? "" : "II ") + fmt(pos) + " / " + fmt(cur.dur);
-      let left = cur.title + " - " + cur.artist;
-      const maxw = xb - xa - right.length - 3;
-      if (left.length > maxw) left = left.slice(0, max(0, maxw - 2)).trimEnd() + "...";
-      txt(s, xa, y, left, INK, cur.playing ? 0.9 : 0.5);
-      txt(s, xb - right.length + 1, y, right, cur.playing ? INK : DIM, cur.playing ? 0.75 : 0.55);
-      const py = round(g.progY), w = xb - xa, f = cur.dur > 0 ? clamp01(pos / cur.dur) : 0;
-      for (let x = xa; x <= xb; x++) put(s, x, py, 45, (x - xa) <= f * w ? ACC : DIM, (x - xa) <= f * w ? 0.55 : 0.16);
-      put(s, round(xa + f * w), py, 42, ACC, 0.95);
-    } else {
-      txt(s, xa, y, "BeoSound ASCII", DIM, 0.35);
-      txt(s, xb - 3, y, "9000", DIM, 0.35);
-    }
-  }
-
-  // ---- Spiegelnde Streifen im Glas (über allem, was dahinter liegt)
+  // ---- Glasfront (lässt sich für den Magazinwechsel absenken)
+  let glassOff = 0;
   function drawGlass(s) {
-    const g = G;
-    const x0 = round(g.GL), x1 = round(g.GR), y0 = round(g.GT) + 1, y1 = round(g.GB) - 1;
-    const span = g.GR - g.GL, vspan = max(1, g.GB - g.GT);
+    const span = M.GX1 - M.GX0, vspan = M.GY1 - M.GY0;
+    const gy0 = M.GY0 + glassOff, gy1 = M.GY1 + glassOff;
+    const x0 = max(0, floor(wcx(M.GX0))), x1 = min(s.cols - 1, ceil(wcx(M.GX1)));
+    const y0 = max(0, floor(wcy(gy0) + 1)), y1 = min(s.rows - 1, ceil(wcy(gy1) - 1));
     for (let y = y0; y <= y1; y++) {
-      const vert = 1 - (y - g.GT) / vspan * 0.55;
+      const wy = cellH(y);
+      if (wy < gy0 || wy > gy1) continue;
+      const vert = 1 - (wy - gy0) / vspan * 0.55;
       for (let x = x0; x <= x1; x++) {
-        const u = (x - g.GL) + (g.GB - y) * 0.55;
-        const k = (max(0, 1 - abs(u - span * 0.24) / 5) * 0.075 + max(0, 1 - abs(u - span * 0.6) / 13) * 0.035) * vert;
+        const wx = cellW(x);
+        if (wx < M.GX0 || wx > M.GX1) continue;
+        const u = (wx - M.GX0) + (gy1 - wy) * 0.55;
+        const k = (max(0, 1 - abs(u - span * 0.3) / 4.5) * 0.075 + max(0, 1 - abs(u - span * 0.72) / 11) * 0.035) * vert;
         if (k < 0.012) continue;
         const i = y * s.cols + x;
         if (s.chars[i] === 32) put(s, x, y, 46, [160, 168, 180], k);
@@ -429,40 +452,248 @@
     }
   }
 
-  // ---- Physik je Bild: Laufwagen (Anfahren/Abbremsen), Drehzahl, Glühen
-  function step(dt) {
-    if (head.t < 1) {
-      head.t = min(1, head.t + dt / max(0.2, head.dur));
-      const u = head.t, e = u < 0.5 ? 4 * u * u * u : 1 - pow(-2 * u + 2, 3) / 2;
-      head.x = lerp(head.from, head.to, e);
+  // ---- Raum: warmes Ambientlicht hinter dem Gerät und Lichtpool am Boden
+  function drawRoom(s) {
+    const cx = wcx((M.LX + M.RX) / 2), cy = wcy((M.TY + M.BY) / 2 + 26);
+    const rx = s.cols * 0.46, ry = s.rows * 0.66;
+    const x0 = max(0, floor(cx - rx)), x1 = min(s.cols - 1, ceil(cx + rx));
+    const y0 = max(0, floor(cy - ry)), y1 = min(s.rows - 1, ceil(cy + ry));
+    const floorY = wcy(M.BY), fr = s.rows * 0.14;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const dx = (x - cx) / rx, dy = (y - cy) / ry;
+        let g = exp(-(dx * dx + dy * dy) * 2.4);
+        if (y > floorY && y < floorY + fr * 1.6) {      // Licht am Boden
+          const fx = (x - cx) / (s.cols * 0.3), fy = (y - floorY) / fr;
+          g = max(g, exp(-(fx * fx + fy * fy) * 1.6) * 0.75);
+        }
+        const a = g * 0.085;
+        if (a < 0.012) continue;
+        if (hash(x, y) > 0.4) continue;                 // körniges, ruhiges Licht
+        const i = y * s.cols + x;
+        if (s.chars[i] === 32) put(s, x, y, 46, [ACC[0] * 0.9 + 30, ACC[1] * 0.8 + 22, ACC[2] * 0.7 + 18], a);
+      }
     }
-    const arrived = head.t >= 1;
-    const wantSpin = !!(cur && cur.playing && arrived && sel >= 0 && sel < 6);
+  }
+
+  // ---- Sanfter Schein hinter der spielenden CD
+  let glowK = 0;  function drawGlow(s) {
+    if (glowK < 0.03) return;
+    const pulse = 0.85 + 0.15 * sin(performance.now() * 0.002);
+    const cx = wcx(M.discX), cy = wcy(discY(armSlot));
+    const x0 = max(0, floor(cx - M.r * 1.7 * SX / (s.cw / s.ch))), x1 = min(s.cols - 1, ceil(cx + M.r * 1.7 * SX / (s.cw / s.ch)));
+    const y0 = max(0, floor(cy - M.r * 1.7 * SY)), y1 = min(s.rows - 1, ceil(cy + M.r * 1.7 * SY));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const wxu = (x + 0.5 - cx) / SX, wyu = (y + 0.5 - cy) / SY;
+        const dist = hypot(wxu, wyu);
+        if (dist < M.r || dist > M.r * 1.55) continue;
+        const k = glowK * 0.16 * pulse * max(0, 1 - (dist - M.r) / (0.55 * M.r));
+        if (k < 0.015) continue;
+        const i = y * s.cols + x;
+        if (s.chars[i] === 32) put(s, x, y, 46, [214, 208, 196], k);
+      }
+    }
+  }
+
+  // ---- Führung und Lesearm: Schlitten fährt, Kopf ruht auf der spielenden CD
+  function drawArm(s, t) {
+    const ay = arm.y, rx = M.railX;
+    const ya0 = max(0, floor(wcy(M.park - 2))), ya1 = min(s.rows - 1, ceil(wcy(M.GY1 - 2)));
+    const railC = round(wcx(rx));
+    for (let y = ya0; y <= ya1; y++) if (cellH(y) > M.park - 2 && cellH(y) < M.GY1 - 2) put(s, railC, y, 124, ALU_LO, 0.38);
+    put(s, railC, round(wcy(M.park - 2)), 43, ALU_MID, 0.6);
+    put(s, railC, round(wcy(M.GY1 - 2)), 43, ALU_MID, 0.6);
+    const moving = arm.t < 1;
+    const pulse = 0.5 + 0.5 * sin(t * 5.1);
+    const scanning = cur && cur.playing && arm.t >= 1 && mech.ph < 0;
+    const cy = round(wcy(ay));
+    put(s, railC - 1, cy, 91, ALU_HI, 1); put(s, railC, cy, 35, ALU_HI, 1); put(s, railC + 1, cy, 93, ALU_HI, 1);
+    const onDisc = (scanning || moving) && !!cur;      // Kopf nur bei Wiedergabe auf der CD
+    if (onDisc) {
+      const headX = M.discX + M.r * 0.62, hx = round(wcx(headX));
+      for (let x = round(wcx(rx - 1.4)); x < hx; x++) put(s, x, cy, 45, ALU_MID, 0.8);
+      put(s, hx, cy, 42, ACC, scanning ? 0.6 + 0.4 * pulse : 0.55);
+      if (scanning) putW(s, headX - 1.2, ay + 1.2, 46, ACC, 0.12 + 0.25 * pulse);
+    }
+  }
+
+  // ---- Anzeige unten im Bild (bildschirmfest, bleibt beim Zoomen lesbar)
+  const fmt = (v) => { v = max(0, v | 0); return ((v / 60) | 0) + ":" + ("0" + (v % 60)).slice(-2); };
+  const cut = (str, n) => { str = String(str || ""); return str.length > n ? str.slice(0, n - 1).trimEnd() + "..." : str; };
+  function wrapTxt(str, n) {                    // Wortumbruch, höchstens zwei Zeilen
+    const words = String(str || "").split(" "), out = [];
+    let line = "";
+    for (const w of words) {
+      if (line && (line + " " + w).length > n) { out.push(line); line = w; }
+      else line = line ? line + " " + w : w;
+      if (out.length === 2) break;
+    }
+    if (line && out.length < 2) out.push(line);
+    if (out.length === 2 && out.join(" ").length < String(str).length - 1) out[1] = cut(out[1], n - 1);
+    return out;
+  }
+  function drawHud(s, panelK) {
+    const R = s.rows, C = s.cols, y = max(6, R - 7);   // über der Taskleiste bleiben
+    const live = AW.hasAudio() && cur && cur.playing;
+    if (s.props.eq !== false && panelK < 0.6) {      // Balken: nur in der Totale (zoomt die Spalte)
+      const eqK = 1 - panelK;
+      const b = live && AW.audio && AW.audio.length ? AW.audio : null;
+      const n = min(28, max(8, floor(C * 0.18))), x0 = round(C / 2 - n), base = y - 1, hmax = min(3, R - y - 1);
+      for (let i = 0; i < n; i++) {
+        const x = x0 + i * 2;
+        let v = 0;
+        if (b) {
+          const f = (i + 0.5) / n * (b.length - 1), q = floor(f);
+          v = clamp01(pow(b[q] + (b[min(b.length - 1, q + 1)] - b[q]) * (f - q), 1.2) * 1.15);
+        }
+        const h = round(v * hmax), k = min(1, 0.25 + v * 0.75);
+        const c = [lerp(DIM[0], ACC[0], k), lerp(DIM[1], ACC[1], k), lerp(DIM[2], ACC[2], k)];
+        for (let q = 0; q < h; q++) put(s, x, base - q, q === h - 1 ? 43 : 58, c, (0.3 + 0.5 * v) * eqK);
+        if (!h && (i & 1) === 0) put(s, x, base, 46, DIM, 0.10 * eqK);
+      }
+    }
+    const xa = 2, xb = C - 3, infoK = 1 - panelK;
+    if (cur) {
+      const pos = cur.playing ? min(cur.dur, cur.pos + (performance.now() - cur.at) / 1000) : cur.pos;
+      const right = (cur.playing ? "" : "II ") + fmt(pos) + " / " + fmt(cur.dur);
+      let left = cur.title + " - " + cur.artist;
+      const maxw = xb - xa - right.length - 3;
+      if (left.length > maxw) left = left.slice(0, max(0, maxw - 2)).trimEnd() + "...";
+      if (infoK > 0.03) {                        // beim Heranzoomen übernehmen die Seitenflächen
+        txt(s, xa, y, left, INK, (cur.playing ? 0.9 : 0.5) * infoK);
+        txt(s, xb - right.length + 1, y, right, cur.playing ? INK : DIM, (cur.playing ? 0.75 : 0.55) * infoK);
+        const py = y + 1, w = xb - xa, f = cur.dur > 0 ? clamp01(pos / cur.dur) : 0;
+        for (let x = xa; x <= xb; x++) put(s, x, py, 45, (x - xa) <= f * w ? ACC : DIM, ((x - xa) <= f * w ? 0.55 : 0.16) * infoK);
+        put(s, round(xa + f * w), py, 42, ACC, 0.95 * infoK);
+      }
+    } else {
+      txt(s, xa, y, "BeoSound ASCII", DIM, 0.35);
+      txt(s, xb - 3, y, "9000", DIM, 0.35);
+    }
+  }
+
+  // ---- Seitenflächen im herangezoomten Zustand (vertikale Spalten, oben nach unten):
+  // links Plattensymbol, Titel, Interpret, Album und die kommenden Titel aus der Warteschlange;
+  // rechts Zustand, Zeit, senkrechter Fortschrittsbalken und der Equalizer.
+  // Erscheinen weich mit dem Zoom und verschwinden mit der Totale.
+  function drawPanels(s, t) {
+    const k = clamp01((cam.z - 1.55) / 0.95);
+    if (k < 0.04 || !cur || s.cols < 110) return;
+    const C = s.cols, R = s.rows, y0 = round(R * 0.16), A = s.cw / s.ch;
+    const pos = cur.playing ? min(cur.dur, cur.pos + (performance.now() - cur.at) / 1000) : cur.pos;
+    // ---------- linke Spalte
+    const lx = 5;
+    const dd = discs[armSlot], ad = dd ? decodeArt(dd.art) : null;
+    const mc = ad ? [min(255, ad.avg[0] * 1.2 + 34), min(255, ad.avg[1] * 1.2 + 26), min(255, ad.avg[2] * 1.2 + 20)] : ALU_MID;
+    const mcx = lx + 7, mcy = y0 + 5, mr = 4.6, rot = SLT[armSlot].rot;
+    const x0 = max(0, floor(mcx - mr / A)), x1 = min(C - 1, ceil(mcx + mr / A));
+    const yy0 = max(0, floor(mcy - mr)), yy1 = min(R - 1, ceil(mcy + mr));
+    for (let y = yy0; y <= yy1; y++) for (let x = x0; x <= x1; x++) {
+      const d = hypot((x - mcx) * A, y - mcy);
+      if (d > mr || d < 0.7) continue;               // runde Mini-CD mit Spindel
+      let ch, c, a;
+      if (d < 1.7) { ch = 43; c = mc; a = 0.9; }
+      else if (d < mr * 0.82) {
+        const g = 0.7 + 0.3 * sin(d * 3.1 - rot * 2);
+        ch = rampCh(0.3 + 0.35 * g); c = [mc[0] * g, mc[1] * g, mc[2] * g]; a = 0.8;
+      } else { ch = 46; c = ALU_HI; a = 0.65; }
+      put(s, x, y, ch, c, a * k);
+    }
+    const tl = wrapTxt(cur.title, 22);
+    txt(s, lx, y0 + 12, tl[0], INK, 0.95 * k);
+    if (tl[1]) txt(s, lx, y0 + 13, tl[1], INK, 0.72 * k);
+    txt(s, lx, y0 + 15, cut(cur.artist, 24), DIM, 0.7 * k);
+    txt(s, lx, y0 + 16, cut(cur.album, 24), DIM, 0.45 * k);
+    if (queueFresh()) {                               // kommende Titel von der Brücke
+      const list = queue.data.list;
+      for (let q = 0; q < 4 && q < list.length; q++) {
+        const e = list[q];
+        txt(s, lx, y0 + 19 + q * 2, "-> " + cut(e.title, 20), DIM, (0.52 - q * 0.08) * k);
+      }
+    }
+    // ---------- rechte Spalte
+    const xr = C - 6, f = cur.dur > 0 ? clamp01(pos / cur.dur) : 0, bh = 12;
+    put(s, xr - 1, y0, 62, ACC, 0.9 * k);             // ">" läuft
+    if (!cur.playing) put(s, xr, y0, 73, ACC, 0.9 * k);   // "II" pausiert
+    const t1 = fmt(pos), t2 = fmt(cur.dur);
+    txt(s, xr - t1.length + 1, y0 + 2, t1, INK, 0.9 * k);
+    for (let j = 0; j < bh; j++) {                    // senkrechter Fortschritt, von unten voll
+      const on = (bh - 1 - j) / bh <= f;
+      put(s, xr, y0 + 5 + j, on ? 35 : 46, on ? ACC : DIM, (on ? 0.8 : 0.18) * k);
+    }
+    txt(s, xr - t2.length - 1, y0 + 5 + bh + 1, "/ " + t2, DIM, 0.5 * k);
+    const b = AW.hasAudio() && cur.playing && AW.audio && AW.audio.length ? AW.audio : null;
+    const n = 10, ex0 = xr - (n - 1) * 2, base = y0 + 5 + bh + 6;
+    for (let i = 0; i < n; i++) {
+      let v = 0;
+      if (b) {
+        const f2 = (i + 0.5) / n * (b.length - 1), q2 = floor(f2);
+        v = clamp01(pow(b[q2] + (b[min(b.length - 1, q2 + 1)] - b[q2]) * (f2 - q2), 1.2) * 1.15);
+      }
+      const h = round(v * 5), kk = min(1, 0.25 + v * 0.75);
+      const c = [lerp(DIM[0], ACC[0], kk), lerp(DIM[1], ACC[1], kk), lerp(DIM[2], ACC[2], kk)];
+      for (let q3 = 0; q3 < h; q3++) put(s, ex0 + i * 2, base - q3, q3 === h - 1 ? 43 : 58, c, (0.3 + 0.5 * v) * k);
+      if (!h && (i & 1) === 0) put(s, ex0 + i * 2, base, 46, DIM, 0.1 * k);
+    }
+  }
+
+  // ---- Physik je Bild: Kamera, Arm, Drehzahl, Mechanik
+  function step(s, t, dt) {
+    // Kamera in Richtung Ziel gleiten lassen
+    const k = min(1, dt * 2.6);
+    cam.z += (cam.tz - cam.z) * k; cam.x += (cam.tx - cam.x) * k; cam.y += (cam.ty - cam.y) * k;
+    // Arm
+    if (arm.t < 1) {
+      arm.t = min(1, arm.t + dt / max(0.2, arm.dur));
+      arm.y = lerp(arm.from, arm.to, ease(arm.t));
+    }
+    const arrived = arm.t >= 1;
+    const wantSpin = !!(cur && cur.playing && arrived && mech.ph < 0);
+    const wantHere = !!cur && arrived && mech.ph < 0;
+    if (wantHere && !cur.arrived) { cur.arrived = true; camDisc(armSlot); }   // Wiedergabe beginnt: heranzoomen
+    if (!cur) camFull();
     for (let i = 0; i < 6; i++) {
-      const f = FX[i], on = i === sel && wantSpin;
-      f.vel += ((on ? 1 : 0) - f.vel) * min(1, dt * (on ? 1.2 : 0.5));  // Anwerfen, langsam auslaufen
+      const f = SLT[i], on = i === armSlot && wantSpin;
+      f.vel += ((on ? 1 : 0) - f.vel) * min(1, dt * (on ? 1.2 : 0.5));
       f.rot += f.vel * 2.4 * dt;
       f.gp += (f.vel * 15 + 0.6) * dt;
     }
-    const d = sel >= 0 && discs[sel];
-    if (d && d.fade < 1) d.fade = min(1, d.fade + dt * 0.9);
     glowK += ((wantSpin ? 1 : 0) - glowK) * min(1, dt * 1.5);
-    const want = cur && sel >= 0 ? G.slotX(sel) : G.park;
-    if (head.t >= 1 && abs(head.to - want) > 0.5) startMove(want);
+    const d = discs[armSlot];
+    if (d && d.fade < 1) d.fade = min(1, d.fade + dt * 0.9);
+    // Magazinwechsel
+    if (mech.ph >= 0) {
+      mech.t += dt;
+      const ph = mech.ph, u = mech.t / MECH_D[ph];
+      glassOff = ph === 0 ? ease(clamp01(u)) * (M.GY1 - M.GY0 + 6) : ph === 3 ? (1 - ease(clamp01(u))) * (M.GY1 - M.GY0 + 6) : M.GY1 - M.GY0 + 6;
+      if (ph === 1) { for (let i = 0; i < 6; i++) { const dd = discs[i]; if (dd) dd.eject = clamp01((mech.t - i * 0.1) / 0.9); } }
+      if (ph === 2 && mech.committed) { for (let i = 0; i < 6; i++) { const dd = discs[i]; if (dd) dd.insert = clamp01((mech.t - (5 - i) * 0.12) / 0.8); } }
+      if (u >= 1) {
+        mech.t = 0; mech.ph++;
+        if (mech.ph === 2 && !mech.committed) {   // neue Plätze einsetzen
+          mech.committed = true;
+          discs = mech.pend; mech.pend = null;
+          for (let i = 0; i < 6; i++) {
+            SLT[i].rec = discs[i] ? getRec(s, discs[i].art) : null;
+            SLT[i].old = null; SLT[i].vel = 0; SLT[i].rot = 0;
+            if (discs[i]) discs[i].insert = 0;
+          }
+          save();
+        }
+        if (mech.ph > 3) { mech.ph = -1; mech.committed = false; glassOff = 0; startArm(discY(armSlot)); }
+      }
+    } else {
+      glassOff = 0;
+      // Arm ruht oben, wenn nichts läuft
+      const want = cur ? discY(armSlot) : M.park;
+      if (arm.t >= 1 && abs(arm.to - want) > 0.5) startArm(want);
+    }
   }
 
-  // ---- Demo (Eigenschaft "demo"): simuliert die Wiedergabe, wenn nichts läuft.
-  // Erzeugt sechs Muster-Cover als 24x24-RGB und füttert denselben Weg wie die App.
-  function enc64(d) {
-    const T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let out = "";
-    for (let i = 0; i < d.length; i += 3) {
-      const v = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
-      out += T[(v >> 18) & 63] + T[(v >> 12) & 63] + T[(v >> 6) & 63] + T[v & 63];
-    }
-    return out;
-  }
-  const demoArts = [], demoNames = ["Nordlicht", "Morgenrot", "Tiefsee", "Schachbrett", "Wellen", "Wüstenwind"], demoTracks = ["Erstes Licht", "Horizont", "Stille Wasser", "Weißes Rauschen", "Flut", "Passat", "Zweites Licht", "Rückkehr"];
+  // ---- Demo (Eigenschaft "demo"): simuliert die Wiedergabe, wenn nichts läuft
+  const demoArts = [], demoNames = ["Nordlicht", "Morgenrot", "Tiefsee", "Schachbrett", "Wellen", "Wüstenwind"];
+  const demoTracks = ["Erstes Licht", "Horizont", "Stille Wasser", "Weißes Rauschen", "Flut", "Passat", "Zweites Licht", "Rückkehr"];
   function demoArt(k) {
     if (demoArts[k]) return demoArts[k];
     const b = new Uint8Array(1728);
@@ -470,9 +701,9 @@
       const u = x / 23, v = y / 23;
       let r, g, q;
       if (k === 0) { r = 40 + 200 * v; g = 60 + 120 * v; q = 90; }
-      else if (k === 1) { const s = ((x + y) >> 2) & 1; r = s ? 230 : 40; g = s ? 150 : 60; q = s ? 60 : 160; }
+      else if (k === 1) { const sc = ((x + y) >> 2) & 1; r = sc ? 230 : 40; g = sc ? 150 : 60; q = sc ? 60 : 160; }
       else if (k === 2) { const dd = hypot(u - 0.5, v - 0.5); r = 250 - 180 * dd; g = 140; q = 60 + 200 * dd; }
-      else if (k === 3) { const s = (x >> 2) & 1, t2 = (y >> 2) & 1; r = s === t2 ? 30 : 200; g = s === t2 ? 180 : 70; q = s === t2 ? 150 : 40; }
+      else if (k === 3) { const sc = (x >> 2) & 1, t2 = (y >> 2) & 1; r = sc === t2 ? 30 : 200; g = sc === t2 ? 180 : 70; q = sc === t2 ? 150 : 40; }
       else if (k === 4) { r = 30; g = 90 + 150 * sin(x * 0.6); q = 120 + 100 * cos(y * 0.5); }
       else { r = 220 - 8 * x; g = 60 + 8 * y; q = 40 + 4 * x; }
       const o = (y * 24 + x) * 3;
@@ -481,37 +712,85 @@
     return (demoArts[k] = enc64(b));
   }
   let demoPhase = -1;
+  let perfMs = 4, degradeAt = 0;        // Leistungshüter (Arbeitszeit je Bild)
 
   AW.run({
     colorMode: "rgb",
-    props: { fontSize: 12, glow: 0.15, fps: 30, background: "#04060a", accent: "#d9a441", eq: true, demo: false },
+    props: { fontSize: 10, glow: 0.15, fps: 30, background: "#04060a", accent: "#d9a441", eq: true, queue: false, demo: false },
     init(s) {
-      G = makeGeo(s); geoId++;
       CS = window.AsciiCells ? AsciiCells(s) : null;
-      if (head.x == null) { head.x = G.park; head.from = G.park; head.to = G.park; head.t = 1; }
+      camFull();
+      recCache.clear();
+      for (let i = 0; i < 6; i++) { SLT[i].rec = null; SLT[i].old = null; }
     },
     frame(s, t, dt) {
-      if (!CS || !G || G.cols !== s.cols || G.rows !== s.rows) { G = makeGeo(s); geoId++; CS = AsciiCells(s); }
-      // Demo-Wiedergabe, solange keine echte läuft: wechselt Alben und Titel
+      const frameStart = performance.now();
+      if (!CS || !G2(s)) return;
+      parseAccent(s.props.accent);
+      // Spotify-Brücke: alle 5 s nachsehen, nur wenn zugeschaltet
+      if (queueOn(s)) { queue.poll += dt; if (queue.poll > 5) { queue.poll = 0; pollQueue(); } }
+      // Demo-Wiedergabe, solange keine echte läuft; mit "queue" auch die Warteschlange
       if (s.props.demo && (!cur || cur.demo)) {
-        const ph = floor(t / 12) % 8, idx = ph < 6 ? ph : ph - 6, title = demoTracks[ph], on = ph !== 7;
+        const per = max(2, 12 / (+s.props.demoRate || 1));
+        const ph = floor(t / per) % 8, idx = ph < 6 ? ph : ph - 6, on = ph !== 7;
+        if (s.props.queue && !queue.data) {
+          const list = [];
+          for (let k = 0; k < 6; k++) list.push({ title: demoTracks[k], artist: "Ascii Demo", album: demoNames[k], art: demoArt(k) });
+          queue.data = { at: Date.now(), list };
+        }
+        if (s.props.queue && queue.data) queue.data.at = Date.now();   // frisch halten
         if (ph !== demoPhase) {
           demoPhase = ph;
-          handleMedia({ type: "media", title, artist: "Ascii Demo", album: demoNames[idx], playing: on, pos: t % 37, dur: 37, art: demoArt(idx) }, true);
+          handleMedia({ type: "media", title: demoTracks[ph], artist: "Ascii Demo", album: demoNames[idx], playing: on, pos: t % 37, dur: 37, art: demoArt(idx) }, true);
         } else if (cur) { cur.playing = on; cur.pos = t % 37; cur.at = performance.now(); }
       }
-      ensureSnaps(s);        // Bild-zu-ASCII nur bei neuem Cover / neuer Geometrie
+      step(s, t, dt);
+      ensureSlots(s, dt);
       s.clear();
-      parseAccent(s.props.accent);
-      step(dt);
-      drawMachine(s, t);
+      drawRoom(s);
+      drawMachine(s);
       drawGlow(s);
-      for (let i = 0; i < 6; i++) drawDisc(s, i);
-      drawRail(s);
-      drawHeadUnit(s, t);
-      if (s.props.eq !== false) drawEq(s);
-      drawInfo(s);
+      // Magazin: auswerfen (alte Plätze nach links) und einlegen (neue von links)
+      if (mech.ph === 1) {
+        for (let i = 0; i < 6; i++) { const dd = discs[i]; if (dd && dd.eject > 0) drawDisc(s, i, -ease(dd.eject) * 40, 1 - dd.eject * 0.85); }
+      } else if (mech.ph === 2) {
+        for (let i = 0; i < 6; i++) { const dd = discs[i]; if (dd && dd.insert > 0) drawDisc(s, i, -40 + ease(dd.insert) * 40, dd.insert); }
+      } else {
+        for (let i = 0; i < 6; i++) drawDisc(s, i, 0, 1);
+      }
       drawGlass(s);
+      drawArm(s, t);
+      const panelK = clamp01((cam.z - 1.55) / 0.95);
+      drawHud(s, panelK);
+      drawPanels(s, t);
+      // Leistungshüter: wird die Zeichnung teurer als das Bildbudget, grobere Zellen
+      const work = performance.now() - frameStart;
+      perfMs += (work - perfMs) * 0.06;
+      const nowMs = frameStart;
+      if (perfMs > 900 / (+s.props.fps || 30) && nowMs - degradeAt > 2500 && +s.props.fontSize > 6 && !s.preview) {
+        degradeAt = nowMs;
+        s.props.fontSize = max(6, round(s.props.fontSize * 0.85));
+        window.dispatchEvent(new Event("resize"));
+      }
     },
   });
+
+  // Kamera-Größen je Frame (Zellen je Welt-Einheit)
+  function G2(s) {
+    const A = s.cw / s.ch;
+    SX = s.cols / (H0 / cam.z * (s.cols * A) / s.rows);
+    SY = s.rows / (H0 / cam.z);
+    SX = SY / A;
+    CXM = s.cols / 2; CYM = s.rows / 2;
+    cam.x = clampX(s, A); cam.y = clampY(s);
+    return !!CS;
+  }
+  function clampX(s, A) {
+    const vw = (H0 / cam.z) * (s.cols * A) / s.rows;
+    return vw >= W0 ? W0 / 2 : AW.clamp(cam.x, vw / 2 - 6, W0 - vw / 2 + 6);
+  }
+  function clampY(s) {
+    const vh = H0 / cam.z;
+    return vh >= H0 ? H0 / 2 : AW.clamp(cam.y, vh / 2 - 6, H0 - vh / 2 + 6);
+  }
 })();
