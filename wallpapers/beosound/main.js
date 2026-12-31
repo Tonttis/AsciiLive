@@ -28,7 +28,7 @@
     LX: 13, RX: 97, TY: 3, BY: 197,          // Gehäuse (dominiert die Höhe, Breite ~ 1:2,3)
     GX0: 19, GX1: 66, GY0: 17, GY1: 183,     // Glasfront
     discX: 42, r: 13.5, pitch: 26.5, top: 34.5, // Scheiben (i von oben: y = top + pitch*i)
-    railX: 78, park: 22,                     // Führung und Arm-Parkposition
+    railX: 62, park: 19,                     // Führung (hinter dem Glas, rechts der Platten) und Parkposition
   };
   const discY = (i) => M.top + M.pitch * i;
 
@@ -130,7 +130,8 @@
     arm.dur = min(2.8, max(0.8, abs(to - arm.from) * 0.06));
   }
   // Magazinwechsel: 0 Glas öffnen, 1 auswerfen, 2 einlegen, 3 schließen
-  const mech = { ph: -1, t: 0, pend: null };
+  const mech = { ph: -1, t: 0, pend: null, after: null, afterDemo: false };
+  let lastMedia = null, lastDemo = false;   // letztes Media-Event: zum Wiedereinordnen nach Queue-Wechsel
   const MECH_D = [1.1, 1.5, 1.5, 1.1];
 
   // ---- Wiedergabe von der App: {"type":"media", title, artist, album, playing, pos, dur, art}
@@ -148,7 +149,7 @@
     discs[i] = d;
     save();
   }
-  function handleMedia(d, demo) {
+  function handleMedia(d, demo, force) {
     if (!d || d.type !== "media") return;
     if (!d.title) { cur = null; return; }
     const nd = makeDisc(d.title, d.artist, d.album, d.art, demo);
@@ -156,6 +157,8 @@
       cur.playing = !!d.playing; cur.pos = +d.pos || 0; cur.dur = +d.dur || 0; cur.at = performance.now();
       return;
     }
+    lastMedia = d; lastDemo = !!demo;
+    if (mech.ph >= 0) { mech.after = d; mech.afterDemo = !!demo; return; }   // kein Eingriff in laufenden Magazinwechsel
     let moved = false, mechGo = false;
     const here = discs[armSlot];
     if (here && here.akey === nd.akey) {
@@ -181,7 +184,7 @@
   if (window.chrome && window.chrome.webview) window.chrome.webview.addEventListener("message", (e) => handleMedia(e.data));
 
   // ---- Spotify-Brücke (Spicetify schreibt queue.json in diesen Ordner)
-  const queue = { data: null, at: 0, poll: 0 };
+  const queue = { data: null, at: 0, poll: 0, sig: undefined };
   const queueOn = (s) => !!s.props.queue && !AW.preview;
   function queueFresh() { return queue.data && Date.now() - queue.data.at < 60000; }
   async function pollQueue() {
@@ -189,8 +192,18 @@
       const r = await fetch("queue.json?" + Date.now());
       if (!r.ok) { queue.data = null; return; }
       const j = await r.json();
-      if (j && Array.isArray(j.queue) && j.updated) queue.data = { at: +j.updated || Date.now(), list: j.queue.filter((t) => t && t.title).slice(0, 24) };
-      else queue.data = null;
+      if (j && Array.isArray(j.queue) && j.updated) {
+        queue.data = { at: +j.updated || Date.now(), list: j.queue.filter((t) => t && t.title).slice(0, 24) };
+        const sig = queue.data.list.map((t) => (t.artist || "") + "|" + (t.album || t.title)).join(",");
+        if (sig !== queue.sig) {
+          const first = queue.sig === undefined;
+          queue.sig = sig;
+          if (!first) {
+            if (cur && lastMedia && mech.ph < 0 && !discs.some((dd) => dd && dd.akey === cur.akey)) handleMedia(lastMedia, lastDemo, true);
+            reconcile();
+          }
+        }
+      } else queue.data = null;
     } catch (e) { queue.data = null; }
   }
   function nextUpcoming(used) {               // nächster Queue-Titel mit noch freiem Album
@@ -228,6 +241,34 @@
     return pend;
   }
   function startMech(pend) { mech.ph = 0; mech.t = 0; mech.pend = pend; mech.committed = false; startArm(M.park); camFull(); }
+  function reconcile() {                    // Magazin aktuell halten: laufendes Album + nächste Queue-Alben
+    if (mech.ph >= 0 || !queueFresh()) return;
+    if (!cur) { fillBelow(5); return; }
+    const used = {}; used[cur.akey] = 1;
+    const q = [];
+    for (const t of queue.data.list) { const k = (t.artist || "") + "|" + (t.album || t.title); if (!used[k]) { used[k] = 1; q.push(makeDisc(t.title, t.artist, t.album, t.art, false)); } }
+    const has = discs.some((d) => d && d.akey === cur.akey);
+    const free = discs.filter((d) => !d).length;
+    const neu = q.some((x) => !discs.some((d) => d && d.akey === x.akey));
+    const stale = discs.some((d) => d && d.akey !== cur.akey && !q.some((x) => x.akey === d.akey));
+    if (!has || (free === 0 && (neu || stale))) {    // Platte fehlt oder Maschine voll: kompletter Wechsel
+      const pd = makeDisc(cur.title, cur.artist, cur.album, (lastMedia && lastMedia.art) || null, false);
+      armSlot = 0;
+      startMech(buildMagazine(pd));
+      return;
+    }
+    let qi = 0;                              // freie Plätze: unter dem Arm abwärts, dann oben
+    const order = [];
+    for (let i = armSlot + 1; i < 6; i++) order.push(i);
+    for (let i = 0; i < armSlot; i++) order.push(i);
+    for (const i of order) {
+      if (discs[i] && (discs[i].akey === cur.akey || q.some((x) => x.akey === discs[i].akey))) continue;
+      while (qi < q.length && discs.some((d) => d && d.akey === q[qi].akey)) qi++;
+      if (qi >= q.length) break;
+      putDisc(i, q[qi], discs[i]);
+      qi++;
+    }
+  }
 
   // ---- Zeichen setzen (Echtfarben: jede Zelle hat eigenes RGB in s.rgba)
   let CS = null, SX = 1, SY = 1, CXM = 0, CYM = 0;   // Kamera: Zellen je Einheit, Ursprung
@@ -424,7 +465,8 @@
     if (cam.z < 1.4) txt(s, round(wcx((M.LX + M.RX) / 2) - 6.5), round(wcy(M.TY + 5.5)), "BeoSound 9000", ALU_DK, 0.55);
   }
 
-  // ---- Glasfront (lässt sich für den Magazinwechsel absenken)
+  // ---- Glasfront (lässt sich für den Magazinwechsel absenken): sichtbare Scheibe mit
+  // Kanten und Reflexstreifen, Inhalt dahinter liegt hinter dem Glas
   let glassOff = 0;
   function drawGlass(s) {
     const span = M.GX1 - M.GX0, vspan = M.GY1 - M.GY0;
@@ -435,18 +477,22 @@
       const wy = cellH(y);
       if (wy < gy0 || wy > gy1) continue;
       const vert = 1 - (wy - gy0) / vspan * 0.55;
+      const edge = min(wy - gy0, gy1 - wy) < 0.7;              // Kanten der Scheibe
       for (let x = x0; x <= x1; x++) {
         const wx = cellW(x);
         if (wx < M.GX0 || wx > M.GX1) continue;
         const u = (wx - M.GX0) + (gy1 - wy) * 0.55;
-        const k = (max(0, 1 - abs(u - span * 0.3) / 4.5) * 0.075 + max(0, 1 - abs(u - span * 0.72) / 11) * 0.035) * vert;
-        if (k < 0.012) continue;
-        const i = y * s.cols + x;
+        const i = y * s.cols + x, o = i * 4;
+        if (edge) {
+          s.rgba[o] += (ALU_HI[0] - s.rgba[o]) * 0.3; s.rgba[o + 1] += (ALU_HI[1] - s.rgba[o + 1]) * 0.3; s.rgba[o + 2] += (ALU_HI[2] - s.rgba[o + 2]) * 0.3;
+          s.alpha[i] = min(1, s.alpha[i] + 0.25);
+          continue;
+        }
+        const k = (max(0, 1 - abs(u - span * 0.3) / 4.5) * 0.16 + max(0, 1 - abs(u - span * 0.72) / 11) * 0.09 + 0.05) * vert;
         if (s.chars[i] === 32) put(s, x, y, 46, [160, 168, 180], k);
         else {
-          const o = i * 4;
-          s.rgba[o] += (235 - s.rgba[o]) * k; s.rgba[o + 1] += (240 - s.rgba[o + 1]) * k; s.rgba[o + 2] += (248 - s.rgba[o + 2]) * k;
-          s.alpha[i] = min(1, s.alpha[i] + k * 0.5);
+          s.rgba[o] += (215 - s.rgba[o]) * k * 0.6; s.rgba[o + 1] += (222 - s.rgba[o + 1]) * k * 0.6; s.rgba[o + 2] += (235 - s.rgba[o + 2]) * k * 0.6;
+          s.alpha[i] = min(1, s.alpha[i] + k * 0.55);
         }
       }
     }
@@ -534,26 +580,28 @@
     }
   }
 
-  // ---- Führung und Lesearm: Schlitten fährt, Kopf ruht auf der spielenden CD
+  // ---- Führung und Lesearm (wie das Original: Schlitten rechts hinter dem Glas, horizontaler
+  // Balken ruht auf der spielenden CD, eingefahren oben am Parkplatz, Lesepunkt leuchtet)
   function drawArm(s, t) {
     const ay = arm.y, rx = M.railX;
-    const ya0 = max(0, floor(wcy(M.park - 2))), ya1 = min(s.rows - 1, ceil(wcy(M.GY1 - 2)));
     const railC = round(wcx(rx));
-    for (let y = ya0; y <= ya1; y++) if (cellH(y) > M.park - 2 && cellH(y) < M.GY1 - 2) put(s, railC, y, 124, ALU_LO, 0.38);
-    put(s, railC, round(wcy(M.park - 2)), 43, ALU_MID, 0.6);
-    put(s, railC, round(wcy(M.GY1 - 2)), 43, ALU_MID, 0.6);
+    const ya0 = max(0, floor(wcy(M.park - 2))), ya1 = min(s.rows - 1, ceil(wcy(M.GY1 - 2)));
+    for (let y = ya0; y <= ya1; y++) if (cellH(y) > M.park - 2 && cellH(y) < M.GY1 - 2) { put(s, railC, y, 124, ALU_LO, 0.5); put(s, railC + 1, y, 124, ALU_DK, 0.3); }
+    put(s, railC, round(wcy(M.park - 2)), 43, ALU_MID, 0.7);
+    put(s, railC, round(wcy(M.GY1 - 2)), 43, ALU_MID, 0.7);
     const moving = arm.t < 1;
     const pulse = 0.5 + 0.5 * sin(t * 5.1);
     const scanning = cur && cur.playing && arm.t >= 1 && mech.ph < 0;
     const cy = round(wcy(ay));
-    put(s, railC - 1, cy, 91, ALU_HI, 1); put(s, railC, cy, 35, ALU_HI, 1); put(s, railC + 1, cy, 93, ALU_HI, 1);
-    const onDisc = (scanning || moving) && !!cur;      // Kopf nur bei Wiedergabe auf der CD
-    if (onDisc) {
-      const headX = M.discX + M.r * 0.62, hx = round(wcx(headX));
-      for (let x = round(wcx(rx - 1.4)); x < hx; x++) put(s, x, cy, 45, ALU_MID, 0.8);
-      put(s, hx, cy, 42, ACC, scanning ? 0.6 + 0.4 * pulse : 0.55);
-      if (scanning) putW(s, headX - 1.2, ay + 1.2, 46, ACC, 0.12 + 0.25 * pulse);
-    }
+    for (let y = cy - 1; y <= cy + 1; y++) { put(s, railC - 1, y, 91, ALU_HI, 1); put(s, railC, y, 35, ALU_HI, 1); put(s, railC + 1, y, 93, ALU_HI, 1); }
+    const onDisc = !!cur && arm.t >= 1 && mech.ph < 0;
+    const reach = onDisc ? M.discX + M.r * 0.62 : rx - 9;      // ausgefahren auf die CD, sonst eingefahren
+    const hx = round(wcx(reach));
+    for (let x = round(wcx(rx - 1.5)); x <= hx; x++) { put(s, x, cy - 1, 61, moving ? ALU_HI : ALU_MID, moving ? 1 : 0.95); put(s, x, cy, 61, ALU_HI, 1); }
+    put(s, hx, cy - 1, 40, ALU_DK, 1);
+    put(s, hx, cy, 42, ACC, scanning ? 0.65 + 0.35 * pulse : 0.6);
+    put(s, hx + 1, cy, 41, ALU_DK, 0.9);
+    if (scanning) putW(s, reach - 1.2, ay + 1.3, 46, ACC, 0.14 + 0.26 * pulse);
   }
 
   // ---- Anzeige unten im Bild (bildschirmfest, bleibt beim Zoomen lesbar)
@@ -744,7 +792,7 @@
           }
           save();
         }
-        if (mech.ph > 3) { mech.ph = -1; mech.committed = false; glassOff = 0; startArm(discY(armSlot)); }
+        if (mech.ph > 3) { mech.ph = -1; mech.committed = false; glassOff = 0; startArm(discY(armSlot)); fillBelow(5); if (mech.after) { const d2 = mech.after, dm2 = mech.afterDemo; mech.after = null; handleMedia(d2, dm2); } }
       }
     } else {
       glassOff = 0;
@@ -821,8 +869,8 @@
       } else {
         for (let i = 0; i < 6; i++) drawDisc(s, i, 0, 1);
       }
-      drawGlass(s);
       drawArm(s, t);
+      drawGlass(s);
       drawReflection(s);
       const panelK = clamp01((cam.z - 1.35) / 0.55);
       drawHud(s, panelK);
