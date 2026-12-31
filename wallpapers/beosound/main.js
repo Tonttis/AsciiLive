@@ -466,14 +466,14 @@
       for (let x = x0; x <= x1; x++) {
         const wx = cellW(x);
         const dx = (wx - mcxw) / rxu, dy = (wy - glowY) / ryu;
-        let g = exp(-(dx * dx + dy * dy) * 1.1);
+        let g = exp(-(dx * dx + dy * dy) * 0.95);
         if (wy > M.BY) {                           // Lichtpool auf dem Boden
           const fx = (wx - mcxw) / 64, fy = (wy - M.BY) / 40;
-          g = max(g, exp(-(fx * fx + fy * fy) * 0.9));
+          g = max(g, exp(-(fx * fx + fy * fy) * 0.8));
         }
-        const a = g * 0.34;
+        const a = g * 0.55;
         if (a < 0.02 || hash(x, y) > 0.8) continue;
-        const ch = a > 0.2 ? 61 : a > 0.1 ? 45 : a > 0.05 ? 58 : 46;
+        const ch = a > 0.24 ? 61 : a > 0.12 ? 45 : a > 0.05 ? 58 : 46;
         put(s, x, y, ch, warm, a);
       }
     }
@@ -481,7 +481,7 @@
     const fy2 = wcy(M.BY + 1.6);
     if (fy2 >= 0 && fy2 < s.rows) {
       const xa = max(0, floor(wcx(mcxw - 40))), xb = min(s.cols - 1, ceil(wcx(mcxw + 40)));
-      for (let x = xa; x <= xb; x++) if (hash(x, 3) < 0.85) put(s, x, round(fy2), 45, warm, 0.14);
+      for (let x = xa; x <= xb; x++) if (hash(x, 3) < 0.85) put(s, x, round(fy2), 45, warm, 0.2);
     }
   }
 
@@ -489,26 +489,26 @@
   function drawReflection(s) {
     const base = wcy(M.BY + 1.6);
     if (base < 0 || base > s.rows - 2) return;
-    const rows = min(30, s.rows - 1 - base);
+    const rows = min(34, s.rows - 1 - base);
     const wob = performance.now() * 0.0005;
     for (let dy = 1; dy <= rows; dy++) {
       const y = floor(base) + dy;
       const wy = cellH(y);
       const sy = round(wcy(2 * (M.BY + 1.6) - wy));
       if (sy < 0 || sy >= s.rows) break;
-      const fade = 0.28 * (1 - dy / (rows + 2));
+      const fade = 0.48 * (1 - dy / (rows + 2));
       const off = round(sin(wy * 0.8 + wob) * (0.5 + dy * 0.08));
       for (let x = 0; x < s.cols; x++) {
         const sx2 = x + off;
         if (sx2 < 0 || sx2 >= s.cols) continue;
         const si = sy * s.cols + sx2, di = y * s.cols + x;
-        if (s.chars[si] === 32 || s.chars[di] !== 32) continue;
+        if (s.chars[si] === 32) continue;
         const a = s.alpha[si] * fade;
         if (a < 0.02) continue;
         s.chars[di] = s.chars[si];
-        s.rgba[di * 4] = s.rgba[si * 4] * 0.72 + ACC[0] * 0.14;
-        s.rgba[di * 4 + 1] = s.rgba[si * 4 + 1] * 0.66 + ACC[1] * 0.12;
-        s.rgba[di * 4 + 2] = s.rgba[si * 4 + 2] * 0.58 + ACC[2] * 0.1;
+        s.rgba[di * 4] = s.rgba[si * 4] * 0.8 + ACC[0] * 0.16;
+        s.rgba[di * 4 + 1] = s.rgba[si * 4 + 1] * 0.74 + ACC[1] * 0.14;
+        s.rgba[di * 4 + 2] = s.rgba[si * 4 + 2] * 0.66 + ACC[2] * 0.12;
         s.alpha[di] = a;
       }
     }
@@ -611,10 +611,11 @@
     }
   }
 
-  // ---- Seitenflächen im herangezoomten Zustand (vertikale Spalten, oben nach unten):
+  // ---- Seitenflächen (vertikale Spalten, oben nach unten):
   // links Mini-Cover, Titel (groß), Interpret, Album und die kommenden Titel;
   // rechts Zustand, Zeit (groß), senkrechter Fortschrittsbalken und der Equalizer.
-  // Erscheinen weich mit dem Zoom und verschwinden mit der Totale.
+  // Im Zoom voll, in der Totale gedimmt stehen sie weiter – im Leerlauf zeigt die
+  // linke Spalte die Platte, auf der der Arm ruht.
   // 3x5-Zeichensatz für die großen Zeilen (Titel, Zeit): 3 Bit je Zeile, MSB links
   const FONT3 = {
     A: [7, 5, 7, 5, 5], B: [6, 5, 6, 5, 6], C: [7, 4, 4, 4, 7], D: [6, 5, 5, 5, 6], E: [7, 4, 6, 4, 7],
@@ -638,13 +639,15 @@
     return px - x - 1;
   }
   function drawPanels(s, t) {
-    const k = clamp01((cam.z - 1.35) / 0.55);
-    if (k < 0.04 || !cur || s.cols < 110) return;
+    const k = max(0.45, clamp01((cam.z - 1.35) / 0.55));   // Totale: gedimmt sichtbar, Zoom: voll
+    const d0 = cur || discs[armSlot];                       // Leerlauf: die Platte unter dem Arm
+    if (!d0 || s.cols < 110) return;
     const C = s.cols, R = s.rows, y0 = round(R * 0.13), A = s.cw / s.ch;
-    const pos = cur.playing ? min(cur.dur, cur.pos + (performance.now() - cur.at) / 1000) : cur.pos;
+    const pos = cur ? (cur.playing ? min(cur.dur, cur.pos + (performance.now() - cur.at) / 1000) : cur.pos) : 0;
+    const playing = !!cur && cur.playing, dur = cur ? cur.dur : 0;
     // ---------- linke Spalte
     const lx = 4;
-    const dd = discs[armSlot], ad = dd ? decodeArt(dd.art) : null;
+    const ad = decodeArt(d0.art);
     const mc = ad ? [min(255, ad.avg[0] * 1.2 + 34), min(255, ad.avg[1] * 1.2 + 26), min(255, ad.avg[2] * 1.2 + 20)] : ALU_MID;
     const mcx = lx + 10, mcy = y0 + 7, mr = 6.4, rot = SLT[armSlot].rot;
     const x0 = max(0, floor(mcx - mr / A)), x1 = min(C - 1, ceil(mcx + mr / A));
@@ -661,11 +664,11 @@
       put(s, x, y, ch, c, a * k);
     }
     const tw = min(11, floor((s.cols * 0.3) / 4));   // Titelbreite in Zeichen
-    const tl = wrapTxt(cur.title, tw);
+    const tl = wrapTxt(d0.title, tw);
     let ty = y0 + 16;
     for (const ln of tl) { drawBig(s, lx, ty, ln, INK, 0.95 * k); ty += 6; }
-    txt(s, lx, ty + 1, cut(cur.artist, 30), DIM, 0.7 * k);
-    txt(s, lx, ty + 2, cut(cur.album, 30), DIM, 0.45 * k);
+    txt(s, lx, ty + 1, cut(d0.artist, 30), DIM, 0.7 * k);
+    txt(s, lx, ty + 2, cut(d0.album, 30), DIM, 0.45 * k);
     if (queueFresh()) {                               // kommende Titel von der Brücke
       const list = queue.data.list;
       for (let q = 0; q < 4 && q < list.length; q++) {
@@ -674,16 +677,16 @@
       }
     }
     // ---------- rechte Spalte
-    const xr = C - 5, f = cur.dur > 0 ? clamp01(pos / cur.dur) : 0, bh = 14;
-    drawBig(s, xr - 9, y0, cur.playing ? ">" : "II", ACC, 0.9 * k);
-    const t1 = fmt(pos), t2 = fmt(cur.dur);
+    const xr = C - 5, f = dur > 0 ? clamp01(pos / dur) : 0, bh = 14;
+    drawBig(s, xr - 9, y0, playing ? ">" : "II", ACC, 0.9 * k);
+    const t1 = cur ? fmt(pos) : "--:--", t2 = cur ? fmt(dur) : "--:--";
     drawBig(s, xr - (t1.length * 4 - 1), y0 + 7, t1, INK, 0.9 * k);
     for (let j = 0; j < bh; j++) {                    // senkrechter Fortschritt, von unten voll
       const on = (bh - 1 - j) / bh <= f;
       put(s, xr, y0 + 15 + j, on ? 35 : 46, on ? ACC : DIM, (on ? 0.8 : 0.18) * k);
     }
     txt(s, xr - t2.length - 1, y0 + 15 + bh + 1, "/ " + t2, DIM, 0.5 * k);
-    const b = AW.hasAudio() && cur.playing && AW.audio && AW.audio.length ? AW.audio : null;
+    const b = AW.hasAudio() && playing && AW.audio && AW.audio.length ? AW.audio : null;
     const n = 10, ex0 = xr - (n - 1) * 2, base = y0 + 15 + bh + 6;
     for (let i = 0; i < n; i++) {
       let v = 0;
