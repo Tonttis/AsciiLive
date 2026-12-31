@@ -127,10 +127,10 @@
 - Consumes: Tasks 1–5.
 - Produces: `pub struct VideoAscii { … }` implementing `pub trait Native: Send { fn id(&self) -> &str; fn resize(&mut self, w: u32, h: u32, dpr: f64); fn tick(&mut self, dt: f64, paused: bool); fn grid(&self) -> &Grid; }` and `pub fn spawn(id: &str, video: Option<&str>, window: Option<isize>, size: (i32, i32)) -> Result<Box<dyn Native>, String>`. The caller (CLI or app) owns the `Renderer` and draws from `grid()`.
 
-- [ ] **Step 1: Write the failing test** — in `wallpaper.rs` tests: `spawn("video", None, None, (960, 540))` returns `Err` whose message names the missing video source; `spawn("nope", Some("x.mp4"), None, (960, 540))` returns `Err` naming the unknown id.
-- [ ] **Step 2: Implement** `VideoAscii` (sampler + mf stream + renderer; tick advances sampler, grid from frames); `spawn` registry (`"video"` → VideoAscii); `main.rs` branch mirrors `--render`: init engine, spawn with pbuffer, run `--seconds`, print stats (fps, ms/frame), `--png` via `shot()`.
-- [ ] **Step 3: Verify** — generate a tiny test mp4 (Media Foundation can also encode? No — use any mp4 on disk or `ffmpeg` absent; instead test with a GIF-backed path? Keep: verify with a real mp4 if one exists under `wallpapers/_video/`, else skip and note) — run: `cd native; .\target\release\AsciiLive.exe --native video --video <path> --seconds 2 --png smoke\native.png`; Expected: stats line, exit 0, PNG non-empty showing ASCII glyphs.
-- [ ] **Step 4: Commit** — `git commit -m "feat(engine): video-to-ascii native wallpaper with CLI"`.
+- [x] **Step 1: Write the failing test** — in `wallpaper.rs` tests: `spawn("video", None, None, (960, 540))` returns `Err` whose message names the missing video source; `spawn("nope", Some("x.mp4"), None, (960, 540))` returns `Err` naming the unknown id.
+- [x] **Step 2: Implement** `VideoAscii` (sampler + mf stream + renderer; tick advances sampler, grid from frames); `spawn` registry (`"video"` → VideoAscii); `main.rs` branch mirrors `--render`: init engine, spawn with pbuffer, run `--seconds`, print stats (fps, ms/frame), `--png` via `shot()`.
+- [x] **Step 3: Verify** — generate a tiny test mp4 (Media Foundation can also encode? No — use any mp4 on disk or `ffmpeg` absent; instead test with a GIF-backed path? Keep: verify with a real mp4 if one exists under `wallpapers/_video/`, else skip and note) — run: `cd native; .\target\release\AsciiLive.exe --native video --video <path> --seconds 2 --png smoke\native.png`; Expected: stats line, exit 0, PNG non-empty showing ASCII glyphs.
+- [x] **Step 4: Commit** — `git commit -m "feat(engine): video-to-ascii native wallpaper with CLI"`.
 
 ### Task 7: App wiring, toggle, and routing
 
@@ -143,9 +143,9 @@
 - Consumes: Tasks 1–6 (`spawn`, id strings).
 - Produces: `pub fn choose_native(id: &str, mode: &str, available: bool) -> bool`; pinned semantics: `off` → false always; `auto` → native only for `rust/` ids when `available`; `on` → native for any id when `available` (apply errors later if the impl is missing).
 
-- [ ] **Step 1: Write the failing test** — pin all cases: `("rust/video","auto",true)==true`; `("builtin/matrix","auto",true)==false`; `("builtin/matrix","auto",false)==false`; `("rust/video","off",true)==false`; `("builtin/matrix","off",false)==false`; `("builtin/matrix","on",true)==true`; `("rust/video","on",true)==true`; `("rust/video","on",false)==false`.
-- [ ] **Step 2: Run to verify fail** — `cd native; cargo test choose_native` compile fail.
-- [ ] **Step 3: Implement** routing + View::Rust lifecycle (size/pause/stop forwarded), settings default, library id passthrough for `rust/` prefix.
-- [ ] **Step 4: Run to verify pass** — `cd native; cargo test choose_native` PASS; full `cargo test --release` PASS.
-- [ ] **Step 5: Verify desktop** — run app with `--data %TEMP%\nat-test` and settings `{"nativeEngine":"auto","monitorWallpapers":{"\\\\.\\DISPLAY2":"rust/video"}}` + `--video` value; screenshot DISPLAY2 shows ASCII video; exit clean.
-- [ ] **Step 6: Commit + push** — `git commit -m "feat(win): native view routing and nativeEngine toggle"; git push origin main rust`.
+- [x] **Step 1: Write the failing test** — pin all cases: `("rust/video","auto",true)==true`; `("builtin/matrix","auto",true)==false`; `("builtin/matrix","auto",false)==false`; `("rust/video","off",true)==false`; `("builtin/matrix","off",false)==false`; `("builtin/matrix","on",true)==true`; `("rust/video","on",true)==true`; `("rust/video","on",false)==false`.
+- [x] **Step 2: Run to verify fail** — `cd native; cargo test choose_native` compile fail.
+- [x] **Step 3: Implement** routing + View::Rust lifecycle (size/pause/stop forwarded), settings default, library id passthrough for `rust/` prefix.
+- [x] **Step 4: Run to verify pass** — `cd native; cargo test choose_native` PASS; full `cargo test --release` PASS.
+- [x] **Step 5: Verify desktop** — run app with `--data %TEMP%\nat-test` and settings `{"nativeEngine":"auto","monitorWallpapers":{"\\\\.\\DISPLAY2":"rust/video"}}` + `--video` value; screenshot DISPLAY2 shows ASCII video; exit clean.
+- [x] **Step 6: Commit + push** — `git commit -m "feat(win): native view routing and nativeEngine toggle"; git push origin main rust`.
