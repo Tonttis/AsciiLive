@@ -546,9 +546,8 @@
   }
 
   // ---- Lesewagen (wie das Original): breite gebürstete Aluminium-Platte auf der Führung,
-  // die laufende CD liegt in der runden Öffnung, warmes Licht ringt sie rechts aus,
-  // roter Laserpunkt links. Der Wagen fährt mit dem Arm hoch und runter.
-  function drawArm(s, t) {
+  // die laufende CD liegt in der runden Öffnung. Wird HINTER den Platten gezeichnet.
+  function drawCarriage(s) {
     const cyw = arm.y;
     const px0 = M.discX - M.r - 7, px1 = M.discX + M.r + 4;
     const py0 = cyw - 28, py1 = cyw + 28;
@@ -566,6 +565,12 @@
         put(s, x, y, metalCh(l), [ALU_MID[0] * (0.55 + 0.6 * u), ALU_MID[1] * (0.55 + 0.6 * u), ALU_MID[2] * (0.55 + 0.6 * u)], 0.88);
       }
     }
+  }
+
+  // ---- Lesering und Laserpunkt ueber der spielenden CD
+  function drawArm(s, t) {
+    const cyw = arm.y;
+    const px0 = M.discX - M.r - 7;
     const pulse = 0.5 + 0.5 * sin(t * 2.3);
     for (let a = 0; a < 72; a++) {                             // warmer Lichtring, rechts am stärksten
       const ang = a / 72 * 2 * PI;
