@@ -1,6 +1,6 @@
 [package]
 name = "asciilive"
-version = "2.1.1"
+version = "2.1.2"
 edition = "2024"
 license = "CC-BY-NC-SA-4.0"
 publish = false

@@ -74,6 +74,41 @@ pub fn queue_server(builtin: std::path::PathBuf) {
 }
 pub fn has_proxy() -> bool { unsafe { let mut c = WINHTTP_CURRENT_USER_IE_PROXY_CONFIG::default(); if WinHttpGetIEProxyConfigForCurrentUser(&mut c).is_err() { return false; } let y = !c.lpszProxy.is_null() || !c.lpszAutoConfigUrl.is_null(); for p in [c.lpszProxy, c.lpszProxyBypass, c.lpszAutoConfigUrl] { if !p.is_null() { let _ = GlobalFree(Some(HGLOBAL(p.0 as *mut _))); } } y } }
 
+// ------------------------------------------------------------------ Spicetify-Bruecke (BeoSound)
+/// Richtet die Spicetify-Bruecke fuer normale User ein: Extension aus dem Installationsordner
+/// nach Spicetify kopieren, Extensions-Liste patchen, apply ausfuehren; fehlt Spicetify selbst,
+/// startet der offizielle Installer. Rueckgabe als Status-Schluessel fuer Toasts.
+pub fn spicetify_setup(exe_dir: &std::path::Path) -> &'static str {
+    let app = match std::env::var_os("APPDATA") { Some(a) => std::path::PathBuf::from(a), None => return "n/a" };
+    let root = app.join("spicetify");
+    let ext_dir = root.join("Extensions");
+    let cli = std::path::Path::new(&std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("spicetify").join("spicetify.exe");
+    if !root.exists() {
+        std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", "iwr -useb https://raw.githubusercontent.com/spicetify/cli/main/install.ps1 | iex"])
+            .spawn().ok();
+        return "installing";
+    }
+    std::fs::create_dir_all(&ext_dir).ok();
+    let src = exe_dir.join("spicetify").join("beosound-queue.js");
+    if src.exists() { let _ = std::fs::copy(&src, ext_dir.join("beosound-queue.js")); }
+    let ini = root.join("config-xpui.ini");
+    if let Ok(t) = std::fs::read_to_string(&ini) {
+        let has = t.lines().any(|l| l.trim_start().starts_with("extensions") && l.contains("beosound-queue.js"));
+        if !has {
+            let mut out: Vec<String> = vec![];
+            let mut placed = false;
+            for l in t.lines() {
+                if l.trim_start().starts_with("extensions") && !placed { out.push("extensions = beosound-queue.js".into()); placed = true; } else { out.push(l.to_string()); }
+            }
+            if !placed { out.push("extensions = beosound-queue.js".into()); }
+            let _ = std::fs::write(&ini, out.join("\n"));
+        }
+    }
+    if cli.exists() { let _ = std::process::Command::new(&cli).arg("apply").spawn(); }
+    "ok"
+}
+
 // ------------------------------------------------------------------ Ton: 48 Frequenzbänder von dem, was gerade läuft
 const N: usize = 2048;
 #[derive(Default)]
