@@ -8,6 +8,10 @@ pub fn set(want: &str, system: &str) { let c = if want == "auto" || want.is_empt
 pub fn lang() -> String { LANG.read().unwrap().clone() }
 /// Nur in dieser Fassung nötig: Deutsch, sonst Englisch
 const MORE: &[(&str, &str, &str)] = &[
+    ("videos", "Videos", "Videos"),
+    ("videoRust", "Video (Rust)", "Video (Rust)"),
+    ("videoSaved", "Video gespeichert. Lege „Video (Rust)“ auf einen Monitor.", "Video saved. Place \"Video (Rust)\" on a monitor."),
+    ("videoDesc", "Video als ASCII im nativen Motor.", "Video as ASCII in the native engine."),
     ("setLockScreen", "Als Sperrbildschirm festlegen", "Set as lock screen"), ("lockDone", "Sperrbildschirm aktualisiert.", "Lock screen updated."), ("lockNoWallpaper", "Es läuft gerade kein Wallpaper.", "No wallpaper is running."), ("lockFailed", "Sperrbildschirm konnte nicht gesetzt werden: ", "Could not set the lock screen: "),
     ("noDesktop", "Der Desktop wurde nicht gefunden. ascii live versucht es weiter.", "The desktop was not found. ascii live keeps trying."), ("webview2Missing", "Für die Galerie fehlt die Microsoft Edge WebView2 Runtime. Download-Seite öffnen?", "The gallery needs the Microsoft Edge WebView2 Runtime. Open the download page?"),
     ("notYet", "Das gibt es in der Rust-Testversion noch nicht.", "Not available in the Rust preview yet."), ("noGraphics", "Die Grafik konnte nicht gestartet werden: ", "Could not start the graphics: "),
